@@ -1,5 +1,8 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 
+import { SkewInHeading } from './SkewInHeading';
+import { SoftFocusText } from './SoftFocusText';
+
 interface ErrorBoundaryProps {
   children: ReactNode;
 }
@@ -27,12 +30,15 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     if (this.state.hasError) {
       return (
         <div className="flex min-h-screen flex-col items-center justify-center bg-[#F7F7F5] px-6 text-center text-[#0B0B0C]">
-          <h1 className="font-display text-2xl font-bold tracking-tight">
+          <SkewInHeading
+            tag="h1"
+            className="justify-center font-display text-2xl font-bold tracking-tight"
+          >
             Terjadi gangguan saat memuat halaman
-          </h1>
-          <p className="mt-2 max-w-md text-sm text-[#52524E]">
+          </SkewInHeading>
+          <SoftFocusText className="mt-2 max-w-md justify-center text-sm text-[#52524E]">
             Data lokal Anda tetap aman. Silakan muat ulang halaman untuk mencoba kembali.
-          </p>
+          </SoftFocusText>
           <button
             type="button"
             onClick={() => window.location.reload()}

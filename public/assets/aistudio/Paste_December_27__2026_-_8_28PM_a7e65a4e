@@ -1,0 +1,4823 @@
+Rebuild this holographic foil card 1:1 — a raw-WebGL2 card (no libraries) that tilts toward the cursor on a spring and catches light.
+
+The look IS the code below — port every file verbatim (each constant, the foil functions and the shaders) at the paths in the headings, mount it with the host snippet, and feed it the exact settings and text.
+
+The artwork is the built-in "fox" painter (art.ts).
+
+Font: the preview used **General Sans 600** (Fontshare, free — ITF Free Font License). The printed type, and the foil mask and emboss height drawn with it, follow the face exactly, so load it before the first draw: `<link rel="stylesheet" href="https://api.fontshare.com/v2/css?f[]=general-sans@400,500,600,700&display=swap">` (or self-host its woff2), then `await document.fonts.load('600 64px "General Sans"')` before rasterising. Using your own display face instead is fine — set its family in place of "General Sans"; shapes and widths will then follow your face, not the preview's. The layouts set type at 400, 500, 600 and 700 (most of it 600); `prepareFonts()` in compose.ts loads all four once `--font-general` on <body> names the family (`document.body.style.setProperty("--font-general", '"General Sans"')`, or `body { --font-general: "General Sans"; }` in CSS). Left unset, the card is set in "Helvetica Neue" / Arial. In the host below that is one sequence: the <link>, then name the family, then `await prepareFonts()` (it is the `document.fonts.load` wait — covering 600 and the other three weights), then compose the card. No separate `document.fonts.load` call.
+
+## The material, in words
+- Geometry: an extruded rounded silhouette (Full art) with a bevelled rim and a laminated side wall, in true perspective (fov about 26°). 4× MSAA into RGBA16F, resolved, then a bright-pass bloom, a highlight-only tone map and dither.
+- Foil colour is physical: a diffraction grating. For a groove direction g and pitch d (nm), the wavelength seen is d·|H·g| / m for orders m = 1…3, H being the half vector in the card's tangent frame; a smooth visible-spectrum response turns that into RGB. Thin-film interference (cos of 4π·n·d·cosθ/λ per channel) drives pearl and cosmos. Tilt therefore sweeps real bands of colour across the card — never a time-driven hue.
+- "Cosmos" foil: A nebula in the film, with star layers floating at different depths.
+- Flakes: a hashed cell grid at two scales, each flake with its own tilted normal, lit only when that normal mirrors a light into the eye, and brighter while the card moves (angular velocity).
+- Foil and print interact: a foil mask (R = bare foil, B = foil through the art) and a height map (G) drawn with the art and type. Dark ink blocks foil, light ink lets it through. Height perturbs the normal, so embossed type catches the colour.
+- Lighting: a studio of softboxes in reflection. The key follows the cursor, placed so its reflection lands under the pointer given the current tilt. A clear coat adds a Fresnel glare.
+- Motion: the card tilts toward the pointer on an under-damped spring (overshoot), sways when idle, flips on a horizontal drag and uses device orientation on phones. A coloured glow under it follows the foil's current colour. Rendering pauses off-screen, DPR ≤ 2, and reduced motion removes the sway and the overshoot.
+
+## Text on the card
+```json
+{
+  "eyebrow": "Survey 09",
+  "title": "Deep Field",
+  "subtitle": "Thirteen billion years, one exposure.",
+  "number": "No. 0009"
+}
+```
+
+## Exact settings
+```json
+{
+  "template": "fullart",
+  "art": "fox",
+  "foil": "cosmos",
+  "foilGain": 1.15,
+  "foilScale": 1,
+  "hue": 0,
+  "chroma": 1,
+  "sparkle": 1,
+  "artFoil": 1,
+  "frameFoil": 1,
+  "foilTint": "#ffffff",
+  "glare": 1,
+  "softness": 0.5,
+  "ambient": 0.9,
+  "bloom": 0.7,
+  "lightColor": "#ffffff",
+  "tilt": 22,
+  "bounce": 0.55,
+  "sway": 0.6,
+  "gyro": true,
+  "stock": "#05060f",
+  "ink": "#eaf0ff",
+  "edge": "#141735",
+  "finish": "foil",
+  "radius": 0.042,
+  "thickness": 0.016,
+  "relief": 1,
+  "artZoom": 1,
+  "artX": 0,
+  "artY": 0,
+  "background": "#05050b",
+  "glowColor": "#4d6bff",
+  "glow": 0.8
+}
+```
+
+## Frame
+Reference frame (the tool's preview box when this prompt was copied — a REFERENCE, not a size to reproduce):
+- Build the effect responsive: size the canvas/element to whatever container it is mounted in — a full-screen background, a hero, a card — and recompute on resize. Do NOT hard-code the numbers below as the component's size.
+- They tell you the scale the look was judged at, so size-dependent values (cell sizes, point sizes, radii, grain) can be scaled to the real container, and so a render at exactly this size can be compared 1:1 with the preview.
+- Frame: 466×512 CSS px (portrait, ≈1:1.1).
+- Canvas: same box; backing store 350×384 px at devicePixelRatio 1.5.
+- Layout: the effect fills the frame edge-to-edge (full-bleed, no letterboxing).
+- The engine sizes the backing store at box × min(devicePixelRatio, 2, √(4.2 MP / box area)), then, whenever 45 frames average slower than 1/34 s, multiplies that pixel ratio by 0.8 (at most down to 0.5× of it, and never below 0.75) — an adaptive quality step, not part of the look. The 350×384 above is 3 such steps (0.8^3) of the full 699×768 on the measuring machine; a rebuild on a machine that holds the frame rate shows 699×768 — expected, and the same look.
+
+## Host
+Save the React host as `src/components/HoloCardView.tsx` and mount it in a sized box: `<div style={{ width: "100%", height: "80vh" }}><HoloCardView /></div>`. Not on Next.js? Drop the `"use client"` line. The `@/` imports need the alias (tsconfig `paths` `"@/*": ["./src/*"]`, and in Vite `resolve.alias: { "@": "/src" }`) — or rewrite them as relative paths.
+```tsx
+"use client";
+
+import { useEffect, useRef } from "react";
+import { HoloCard } from "@/lib/holo-card/engine";
+import { composeCard, prepareFonts } from "@/lib/holo-card/compose";
+import { shapeOf, type HoloSettings, type HoloText } from "@/data/holo-card-presets";
+
+// The "Exact settings" and "Text on the card" JSON above, typed.
+const SETTINGS: HoloSettings = {
+  "template": "fullart",
+  "art": "fox",
+  "foil": "cosmos",
+  "foilGain": 1.15,
+  "foilScale": 1,
+  "hue": 0,
+  "chroma": 1,
+  "sparkle": 1,
+  "artFoil": 1,
+  "frameFoil": 1,
+  "foilTint": "#ffffff",
+  "glare": 1,
+  "softness": 0.5,
+  "ambient": 0.9,
+  "bloom": 0.7,
+  "lightColor": "#ffffff",
+  "tilt": 22,
+  "bounce": 0.55,
+  "sway": 0.6,
+  "gyro": true,
+  "stock": "#05060f",
+  "ink": "#eaf0ff",
+  "edge": "#141735",
+  "finish": "foil",
+  "radius": 0.042,
+  "thickness": 0.016,
+  "relief": 1,
+  "artZoom": 1,
+  "artX": 0,
+  "artY": 0,
+  "background": "#05050b",
+  "glowColor": "#4d6bff",
+  "glow": 0.8
+};
+const TEXT: HoloText = {
+  "eyebrow": "Survey 09",
+  "title": "Deep Field",
+  "subtitle": "Thirteen billion years, one exposure.",
+  "number": "No. 0009"
+};
+
+/** The card, filling its parent (give the parent a size). */
+export default function HoloCardView() {
+  const stageRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    let cancelled = false;
+    let card: HoloCard | null = null;
+    let canvas: HTMLCanvasElement | null = null;
+    // Fonts: the General Sans <link> from Font is in <head>; name the family, then wait.
+    document.body.style.setProperty("--font-general", '"General Sans"');
+    void (async () => {
+      await prepareFonts();
+      if (cancelled) return;
+      canvas = document.createElement("canvas"); // a fresh canvas per mount (StrictMode-safe)
+      canvas.style.cssText = "display:block;width:100%;height:100%;touch-action:pan-y";
+      stage.appendChild(canvas);
+      try {
+        card = new HoloCard(stage, canvas, SETTINGS);
+      } catch {
+        // No WebGL2: say so instead of a blank box.
+        canvas.remove();
+        canvas = null;
+        stage.textContent = "This card needs WebGL2.";
+        return;
+      }
+      const shape = shapeOf(SETTINGS.template, SETTINGS.radius, SETTINGS.thickness);
+      const sheets = composeCard({ settings: SETTINGS, text: TEXT, upload: null }, shape);
+      card.setSheets(sheets, { settings: SETTINGS, fade: 0 });
+    })().catch((error: unknown) => console.error("Holo card:", error));
+    return () => {
+      cancelled = true;
+      card?.dispose();
+      canvas?.remove();
+    };
+  }, []);
+
+  return <div ref={stageRef} className="holo-stage" style={{ position: "relative", width: "100%", height: "100%" }} />;
+}
+```
+Without React — the same sequence as a plain ES module (top-level await), on a positioned, sized `.holo-stage` element you create:
+```js
+// Run as an ES module (<script type="module"> or any bundler entry) — it uses top-level await.
+// The page needs a positioned, sized stage for the card:
+//   <div class="holo-stage"></div>
+//   .holo-stage { position: relative; width: 100%; height: 80vh; }
+// Paths: the files below keep this repo's layout and import each other with an "@/" alias
+// for src/ (tsconfig "paths": { "@/*": ["./src/*"] }, and the same alias in your bundler).
+// Without the alias, rewrite the "@/" imports (in engine.ts, compose.ts, the data module and
+// here) to relative paths.
+import { HoloCard } from "@/lib/holo-card/engine";
+import { composeCard, prepareFonts } from "@/lib/holo-card/compose";
+import { shapeOf } from "@/data/holo-card-presets";
+
+// SETTINGS = the "Exact settings" JSON above; TEXT = the "Text on the card" JSON above.
+// (The JSDoc types keep `template` / `foil` … as their literal unions under checkJs; in a .ts
+// file write `const SETTINGS: HoloSettings = …` instead.)
+/** @type {import("@/data/holo-card-presets").HoloSettings} */
+const SETTINGS = {
+  "template": "fullart",
+  "art": "fox",
+  "foil": "cosmos",
+  "foilGain": 1.15,
+  "foilScale": 1,
+  "hue": 0,
+  "chroma": 1,
+  "sparkle": 1,
+  "artFoil": 1,
+  "frameFoil": 1,
+  "foilTint": "#ffffff",
+  "glare": 1,
+  "softness": 0.5,
+  "ambient": 0.9,
+  "bloom": 0.7,
+  "lightColor": "#ffffff",
+  "tilt": 22,
+  "bounce": 0.55,
+  "sway": 0.6,
+  "gyro": true,
+  "stock": "#05060f",
+  "ink": "#eaf0ff",
+  "edge": "#141735",
+  "finish": "foil",
+  "radius": 0.042,
+  "thickness": 0.016,
+  "relief": 1,
+  "artZoom": 1,
+  "artX": 0,
+  "artY": 0,
+  "background": "#05050b",
+  "glowColor": "#4d6bff",
+  "glow": 0.8
+};
+/** @type {import("@/data/holo-card-presets").HoloText} */
+const TEXT = {
+  "eyebrow": "Survey 09",
+  "title": "Deep Field",
+  "subtitle": "Thirteen billion years, one exposure.",
+  "number": "No. 0009"
+};
+
+// Fonts, in this order (the whole sequence — no other font call is needed):
+// 1. The General Sans <link> from Font is in <head>.
+// 2. Name the family: compose.ts draws the type in the family named by --font-general
+//    on <body>, with "Helvetica Neue", Arial after it.
+document.body.style.setProperty("--font-general", '"General Sans"');
+// 3. Wait for the faces: prepareFonts() loads 400/500/600/700 of that family (this is
+//    the document.fonts.load wait Font asks for — canvas text won't load a face by itself).
+await prepareFonts();
+
+// Then the card: the engine, and the print composed with the faces in.
+/** @type {HTMLElement | null} */
+const stage = document.querySelector(".holo-stage");
+if (!stage) throw new Error("Holo card: add <div class=\"holo-stage\"> to the page first.");
+const canvas = document.createElement("canvas");
+canvas.style.cssText = "display:block;width:100%;height:100%;touch-action:pan-y";
+stage.appendChild(canvas);
+
+/** @type {HoloCard | null} */
+let card = null;
+try {
+  card = new HoloCard(stage, canvas, SETTINGS);
+} catch {
+  // No WebGL2: say so instead of a blank box (the same message as the React host).
+  canvas.remove();
+  stage.textContent = "This card needs WebGL2.";
+}
+if (card) {
+  const shape = shapeOf(SETTINGS.template, SETTINGS.radius, SETTINGS.thickness);
+  const upload = null;
+  const sheets = composeCard({ settings: SETTINGS, text: TEXT, upload }, shape);
+  card.setSheets(sheets, { settings: SETTINGS, fade: 0 });
+}
+// Single-page apps: on teardown call card?.dispose() and remove the canvas.
+```
+
+## src/lib/holo-card/geometry.ts — verbatim
+```ts
+/**
+ * Holo Card — the card as real geometry.
+ *
+ * An extruded silhouette: a flat face, a rounded bevel that catches the light,
+ * a thin side wall, and the same again mirrored for the back. Corners, ticket
+ * notches and a badge's lanyard slot are all part of the outline, so the
+ * silhouette is true mesh (multisampled) rather than a discard in the shader.
+ *
+ * Units: the card's long edge is 1. Pure maths — no GL, no DOM.
+ */
+
+export interface CardShape {
+  /** Width and height, long edge = 1. */
+  width: number;
+  height: number;
+  /** Corner radius. */
+  radius: number;
+  /** Total thickness. */
+  thickness: number;
+  /** Semicircular bites out of the top and bottom edges (a ticket's stub). */
+  notch?: { x: number; radius: number };
+  /** A pill-shaped hole (a badge's lanyard slot). */
+  slot?: { y: number; width: number; height: number };
+}
+
+export interface CardMesh {
+  /** Interleaved x y z, nx ny nz, u v (8 floats a vertex). */
+  vertices: Float32Array;
+  indices: Uint32Array;
+  /** Index ranges drawn with their own material / textures. */
+  ranges: Record<"front" | "back" | "edge", { first: number; count: number }>;
+}
+
+export const VERTEX_STRIDE = 8;
+
+interface Point {
+  x: number;
+  y: number;
+  /** Outward unit normal (away from the card's material). */
+  nx: number;
+  ny: number;
+  /** On a notch: its centre and the edge it bites (±1 = top / bottom). */
+  bite?: { cx: number; cy: number; r: number; side: number };
+}
+
+const CORNER_STEPS = 14;
+const EDGE_STEPS = 6;
+
+const line = (
+  out: Point[],
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  /** Leave out the first vertex (a notch already ends there). */
+  skipFirst = false,
+) => {
+  const steps = EDGE_STEPS;
+  const dx = bx - ax;
+  const dy = by - ay;
+  const len = Math.hypot(dx, dy) || 1;
+  const nx = dy / len;
+  const ny = -dx / len;
+  for (let i = skipFirst ? 1 : 0; i < steps; i++) {
+    const t = i / steps;
+    out.push({ x: ax + dx * t, y: ay + dy * t, nx, ny });
+  }
+};
+
+/** A convex arc (a corner) — the normal points away from its centre. */
+const corner = (out: Point[], cx: number, cy: number, r: number, from: number) => {
+  for (let i = 0; i < CORNER_STEPS; i++) {
+    const a = from + (i / CORNER_STEPS) * (Math.PI / 2);
+    const nx = Math.cos(a);
+    const ny = Math.sin(a);
+    out.push({ x: cx + nx * r, y: cy + ny * r, nx, ny });
+  }
+};
+
+/** A concave bite, from `from` turning clockwise by π — normals face its centre. */
+const bite = (out: Point[], cx: number, cy: number, r: number, from: number) => {
+  const steps = CORNER_STEPS * 2;
+  for (let i = 0; i <= steps; i++) {
+    const a = from - (i / steps) * Math.PI;
+    const dx = Math.cos(a);
+    const dy = Math.sin(a);
+    out.push({
+      x: cx + dx * r,
+      y: cy + dy * r,
+      nx: -dx,
+      ny: -dy,
+      bite: { cx, cy, r, side: Math.sign(cy) },
+    });
+  }
+};
+
+/** The silhouette, counter-clockwise from the bottom-left corner's end. */
+const outerContour = (s: CardShape): Point[] => {
+  const hw = s.width / 2;
+  const hh = s.height / 2;
+  const r = Math.min(s.radius, hw, hh);
+  const out: Point[] = [];
+  const n = s.notch;
+  // Bottom edge, left to right.
+  if (n) {
+    line(out, -hw + r, -hh, n.x - n.radius, -hh);
+    bite(out, n.x, -hh, n.radius, Math.PI);
+    line(out, n.x + n.radius, -hh, hw - r, -hh, true);
+  } else {
+    line(out, -hw + r, -hh, hw - r, -hh);
+  }
+  corner(out, hw - r, -hh + r, r, -Math.PI / 2);
+  line(out, hw, -hh + r, hw, hh - r);
+  corner(out, hw - r, hh - r, r, 0);
+  // Top edge, right to left.
+  if (n) {
+    line(out, hw - r, hh, n.x + n.radius, hh);
+    bite(out, n.x, hh, n.radius, 0);
+    line(out, n.x - n.radius, hh, -hw + r, hh, true);
+  } else {
+    line(out, hw - r, hh, -hw + r, hh);
+  }
+  corner(out, -hw + r, hh - r, r, Math.PI / 2);
+  line(out, -hw, hh - r, -hw, -hh + r);
+  corner(out, -hw + r, -hh + r, r, Math.PI);
+  return out;
+};
+
+/** The slot, clockwise (a hole), its normals facing into the hole. */
+const slotContour = (slot: NonNullable<CardShape["slot"]>): Point[] => {
+  const hw = slot.width / 2;
+  const r = slot.height / 2;
+  const out: Point[] = [];
+  const steps = CORNER_STEPS;
+  const arc = (cx: number, from: number) => {
+    for (let i = 0; i <= steps; i++) {
+      const a = from - (i / steps) * Math.PI;
+      const dx = Math.cos(a);
+      const dy = Math.sin(a);
+      out.push({ x: cx + dx * r, y: slot.y + dy * r, nx: -dx, ny: -dy });
+    }
+  };
+  // Top side right-to-left is the far side of a clockwise walk from the top.
+  arc(hw - r, Math.PI / 2);
+  arc(-hw + r, -Math.PI / 2);
+  return out;
+};
+
+/**
+ * A point moved `by` into the material. A notch meets the edge at a sharp
+ * corner, so plain offsetting would cross the inset edge: there the offset
+ * circle is cut off where it meets that edge (those vertices coincide).
+ */
+const insetPoint = (p: Point, by: number): { x: number; y: number } => {
+  const x = p.x - p.nx * by;
+  const y = p.y - p.ny * by;
+  if (!p.bite || by <= 0) return { x, y };
+  const { cx, cy, r, side } = p.bite;
+  const edgeY = cy - side * by;
+  if (side > 0 ? y < edgeY : y > edgeY) return { x, y };
+  const reach = Math.sqrt(Math.max(0, (r + by) ** 2 - by * by));
+  return { x: cx + Math.sign(p.x - cx) * reach, y: edgeY };
+};
+
+const inset = (points: Point[], by: number): Point[] =>
+  points.map((p) => ({ ...insetPoint(p, by), nx: p.nx, ny: p.ny }));
+
+/** Twice the signed area of the triangle a-b-c (positive = counter-clockwise). */
+const cross = (a: Point, b: Point, c: Point): number =>
+  (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+
+/** Ear clipping over a simple polygon; returns triangles of `poly` indices. */
+const triangulate = (poly: Point[]): number[] => {
+  const order = poly.map((_, i) => i);
+  const out: number[] = [];
+  let guard = poly.length * poly.length;
+  const eps = 1e-12;
+  while (order.length > 3 && guard-- > 0) {
+    let clipped = false;
+    for (let i = 0; i < order.length; i++) {
+      const ia = order[(i + order.length - 1) % order.length];
+      const ib = order[i];
+      const ic = order[(i + 1) % order.length];
+      const a = poly[ia];
+      const b = poly[ib];
+      const c = poly[ic];
+      const turn = cross(a, b, c);
+      // A straight-through vertex adds nothing: drop it. (Not one on a bridge,
+      // whose two passes run back along the same line.)
+      if (Math.abs(turn) <= eps && (b.x - a.x) * (c.x - b.x) + (b.y - a.y) * (c.y - b.y) >= 0) {
+        order.splice(i, 1);
+        clipped = true;
+        break;
+      }
+      if (turn <= eps) continue;
+      let blocked = false;
+      for (const k of order) {
+        if (k === ia || k === ib || k === ic) continue;
+        const p = poly[k];
+        // A bridge visits its two endpoints twice: same position is no block.
+        const samePos = (q: Point) => Math.abs(p.x - q.x) < 1e-7 && Math.abs(p.y - q.y) < 1e-7;
+        if (samePos(a) || samePos(b) || samePos(c)) continue;
+        // Strictly inside only: a vertex lying on a diagonal must not block it,
+        // or a shape with aligned vertices (a ticket's notches) can stall.
+        if (cross(a, b, p) > eps && cross(b, c, p) > eps && cross(c, a, p) > eps) {
+          blocked = true;
+          break;
+        }
+      }
+      if (blocked) continue;
+      out.push(ia, ib, ic);
+      order.splice(i, 1);
+      clipped = true;
+      break;
+    }
+    if (!clipped) break;
+  }
+  if (order.length === 3) out.push(order[0], order[1], order[2]);
+  return out;
+};
+
+/** Merge a hole into the outline along a bridge, so it clips as one polygon. */
+const keyhole = (outer: Point[], hole: Point[]): Point[] => {
+  // The hole's top-most vertex meets the nearest outline vertex above it.
+  let top = 0;
+  hole.forEach((p, i) => {
+    if (p.y > hole[top].y) top = i;
+  });
+  let near = 0;
+  let best = Infinity;
+  outer.forEach((p, i) => {
+    if (p.y < hole[top].y) return;
+    const d = Math.hypot(p.x - hole[top].x, p.y - hole[top].y);
+    if (d < best) {
+      best = d;
+      near = i;
+    }
+  });
+  const rotated = [...hole.slice(top), ...hole.slice(0, top)];
+  return [
+    ...outer.slice(0, near + 1),
+    ...rotated,
+    rotated[0],
+    outer[near],
+    ...outer.slice(near + 1),
+  ];
+};
+
+/** How far the bevel eats into the face, relative to the thickness. */
+const BEVEL = 0.9;
+/** The bevel's rings: inset (× bevel) and depth from the face (× bevel), outer normal weight. */
+const BEVEL_RINGS = [
+  { inset: 1, depth: 0, out: 0 },
+  { inset: 0.62, depth: 0.1, out: 0.42 },
+  { inset: 0.26, depth: 0.42, out: 0.8 },
+  { inset: 0, depth: 1, out: 1 },
+] as const;
+
+export const buildCardMesh = (shape: CardShape): CardMesh => {
+  const halfT = shape.thickness / 2;
+  // Never deeper than the corner, or the inset silhouette folds over itself.
+  const bevel = Math.min(shape.thickness * BEVEL, halfT * 0.92, shape.radius * 0.8);
+  const outer = outerContour(shape);
+  const hole = shape.slot ? slotContour(shape.slot) : null;
+  const contours = hole ? [outer, hole] : [outer];
+
+  const vertices: number[] = [];
+  const faceIdx: { front: number[]; back: number[]; edge: number[] } = {
+    front: [],
+    back: [],
+    edge: [],
+  };
+  let count = 0;
+  const push = (x: number, y: number, z: number, nx: number, ny: number, nz: number, u: number, v: number) => {
+    vertices.push(x, y, z, nx, ny, nz, u, v);
+    return count++;
+  };
+  const uFront = (x: number) => x / shape.width + 0.5;
+  const uBack = (x: number) => 0.5 - x / shape.width;
+  const vOf = (y: number) => y / shape.height + 0.5;
+
+  // ── Faces: the inset silhouette, flat. ──
+  const faceOuter = inset(outer, bevel);
+  const facePoly = hole ? keyhole(faceOuter, inset(hole, bevel)) : faceOuter;
+  const tris = triangulate(facePoly);
+  const frontBase = count;
+  for (const p of facePoly) push(p.x, p.y, halfT, 0, 0, 1, uFront(p.x), vOf(p.y));
+  for (const i of tris) faceIdx.front.push(frontBase + i);
+  const backBase = count;
+  for (const p of facePoly) push(p.x, p.y, -halfT, 0, 0, -1, uBack(p.x), vOf(p.y));
+  for (let i = 0; i < tris.length; i += 3) {
+    faceIdx.back.push(backBase + tris[i], backBase + tris[i + 2], backBase + tris[i + 1]);
+  }
+
+  // ── Bevels and the side wall, one strip per contour. ──
+  const strip = (
+    a: number,
+    b: number,
+    n: number,
+    target: number[],
+    flip: boolean,
+  ) => {
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      const q = [a + i, a + j, b + j, b + i];
+      if (flip) target.push(q[0], q[2], q[1], q[0], q[3], q[2]);
+      else target.push(q[0], q[1], q[2], q[0], q[2], q[3]);
+    }
+  };
+
+  for (const contour of contours) {
+    const n = contour.length;
+    const isHole = contour === hole;
+    // Front bevel: rings from the face out to the wall.
+    const frontRings: number[] = [];
+    const backRings: number[] = [];
+    for (const ring of BEVEL_RINGS) {
+      const base = count;
+      frontRings.push(base);
+      for (const p of contour) {
+        const { x, y } = insetPoint(p, bevel * ring.inset);
+        const len = Math.hypot(ring.out, 1 - ring.out) || 1;
+        push(
+          x,
+          y,
+          halfT - bevel * ring.depth,
+          (p.nx * ring.out) / len,
+          (p.ny * ring.out) / len,
+          (1 - ring.out) / len,
+          uFront(x),
+          vOf(y),
+        );
+      }
+    }
+    for (const ring of BEVEL_RINGS) {
+      const base = count;
+      backRings.push(base);
+      for (const p of contour) {
+        const { x, y } = insetPoint(p, bevel * ring.inset);
+        const len = Math.hypot(ring.out, 1 - ring.out) || 1;
+        push(
+          x,
+          y,
+          -halfT + bevel * ring.depth,
+          (p.nx * ring.out) / len,
+          (p.ny * ring.out) / len,
+          -(1 - ring.out) / len,
+          uBack(x),
+          vOf(y),
+        );
+      }
+    }
+    for (let r = 0; r < BEVEL_RINGS.length - 1; r++) {
+      strip(frontRings[r], frontRings[r + 1], n, faceIdx.front, isHole);
+      strip(backRings[r], backRings[r + 1], n, faceIdx.back, !isHole);
+    }
+    // The side wall: v runs across the thickness (the laminate's stripes).
+    const wallTop = count;
+    for (const p of contour) push(p.x, p.y, halfT - bevel, p.nx, p.ny, 0, 0, 1);
+    const wallBottom = count;
+    for (const p of contour) push(p.x, p.y, -halfT + bevel, p.nx, p.ny, 0, 0, 0);
+    strip(wallBottom, wallTop, n, faceIdx.edge, isHole);
+  }
+
+  const indices = new Uint32Array(faceIdx.front.length + faceIdx.back.length + faceIdx.edge.length);
+  indices.set(faceIdx.front, 0);
+  indices.set(faceIdx.back, faceIdx.front.length);
+  indices.set(faceIdx.edge, faceIdx.front.length + faceIdx.back.length);
+  return {
+    vertices: new Float32Array(vertices),
+    indices,
+    ranges: {
+      front: { first: 0, count: faceIdx.front.length },
+      back: { first: faceIdx.front.length, count: faceIdx.back.length },
+      edge: { first: faceIdx.front.length + faceIdx.back.length, count: faceIdx.edge.length },
+    },
+  };
+};
+
+```
+
+## src/lib/holo-card/shaders.ts — verbatim
+```ts
+/**
+ * Holo Card — the shaders. All written for this tool (the visual references
+ * are studied, none of their code or textures are used).
+ *
+ * The foil's colour is physical rather than a hue cycle:
+ *   - a diffraction grating: for a groove direction `g` and pitch `d` (nm), the
+ *     wavelength seen is `d·|H·g| / m` for orders m = 1…3, with `H` the half
+ *     vector in the card's tangent frame. A visible-spectrum response turns
+ *     that into RGB, so tilting sweeps true bands of colour;
+ *   - thin-film interference for the soft foils (pearl, cosmos, silk).
+ * Every foil is a function of the reflection, returning HDR radiance; the
+ * brightest glints go past 1 and feed the bloom.
+ *
+ * Passes: the card's silhouette, small and blurred down a pyramid → stage +
+ * card into a multisampled RGBA16F target → resolve → bright pass and a small
+ * down/up blur chain → composite (tone map, sRGB, dither).
+ */
+
+export const CARD_VERTEX = /* glsl */ `#version 300 es
+precision highp float;
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec3 aNormal;
+layout(location = 2) in vec2 aUv;
+uniform mat3 uRot;
+uniform vec3 uOffset;
+uniform float uScale;
+uniform vec2 uFocal;
+uniform float uCam;
+out vec3 vP;
+out vec3 vN;
+out vec2 vUv;
+out vec3 vLocal;
+void main() {
+  vec3 world = uRot * (aPos * uScale) + uOffset;
+  vP = world;
+  vN = uRot * aNormal;
+  vUv = aUv;
+  vLocal = aPos;
+  float vz = world.z - uCam;
+  const float n = 0.5;
+  float f = uCam + 3.0;
+  gl_Position = vec4(world.x * uFocal.x, world.y * uFocal.y,
+    -(f + n) / (f - n) * vz - 2.0 * f * n / (f - n), -vz);
+}`;
+
+const NOISE = /* glsl */ `
+uvec3 pcg3(uvec3 v) {
+  v = v * 1664525u + 1013904223u;
+  v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
+  v ^= v >> 16u;
+  v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
+  return v;
+}
+vec3 hash3(vec2 p) {
+  ivec2 i = ivec2(floor(p));
+  return vec3(pcg3(uvec3(uint(i.x + 40000), uint(i.y + 40000), 7u))) / 4294967295.0;
+}
+float noise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = p - i;
+  vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+  float a = hash3(i).x;
+  float b = hash3(i + vec2(1.0, 0.0)).x;
+  float c = hash3(i + vec2(0.0, 1.0)).x;
+  float d = hash3(i + vec2(1.0, 1.0)).x;
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+float fbm(vec2 p) {
+  float s = 0.0;
+  float a = 0.5;
+  for (int i = 0; i < 4; i++) {
+    s += a * noise(p);
+    p = mat2(1.62, 1.18, -1.18, 1.62) * p + 11.3;
+    a *= 0.5;
+  }
+  return s;
+}
+`;
+
+export const CARD_FRAGMENT = /* glsl */ `#version 300 es
+precision highp float;
+precision highp int;
+in vec3 vP;
+in vec3 vN;
+in vec2 vUv;
+in vec3 vLocal;
+out vec4 outColor;
+
+uniform sampler2D uAlbA, uMapA, uAlbB, uMapB;
+uniform float uSheetMix;   // 0 = A, 1 = B
+uniform int uFoilA, uFoilB;
+uniform float uFoilMix;
+uniform int uPart;         // 0 front, 1 back, 2 edge
+uniform mat3 uRot;
+uniform float uCam;
+uniform vec2 uCardSize;    // width, height (long edge = 1)
+uniform vec2 uTexel;       // one map texel in uv
+uniform vec2 uKey;         // the key light on the plane z = 1
+uniform vec3 uKeyColor;
+uniform vec3 uFoilTint;
+uniform vec3 uEdgeColor;
+uniform float uFoilGain, uFoilScale, uHue, uChroma, uSparkle, uArtFoil, uFrameFoil;
+uniform float uGlare, uSoft, uAmbient, uRelief, uMotion;
+${NOISE}
+const float TAU = 6.2831853;
+const float BOW = 0.3;
+
+// ── Light ──────────────────────────────────────────────────────────────
+
+float softbox(vec2 q, vec2 c, vec2 hs, float s) {
+  // A rounded box: its soft edge has no corners to read as a diamond.
+  vec2 d = abs(q - c) - hs;
+  float sd = length(max(d, 0.0)) + min(max(d.x, d.y), 0.0);
+  return smoothstep(s, -s * 0.6, sd);
+}
+
+/** The studio, as seen in a reflection: a dim room and four softboxes. */
+vec3 studio(vec3 r, float rough) {
+  float up = r.y * 0.5 + 0.5;
+  vec3 c = mix(vec3(0.012, 0.013, 0.022), vec3(0.11, 0.12, 0.155), smoothstep(0.1, 1.0, up));
+  if (r.z > 0.02) {
+    vec2 q = r.xy / r.z;
+    float s = 0.012 + rough * 0.42;
+    // The key is a wide, soft pool rather than a box: a hot softbox read as
+    // a white rectangle mirrored in the middle of the card (owner,
+    // 2026-11-15). About the same light, with no shape to it. The strips
+    // only come round at a real tilt, as long streaks.
+    vec2 kd = (q - uKey) / (0.3 + rough * 0.35);
+    c += uKeyColor * 0.55 * exp(-dot(kd, kd));
+    c += vec3(1.0, 0.9, 0.8) * 0.9 * softbox(q, vec2(-0.82, 0.25), vec2(0.07, 0.8), s);
+    c += vec3(0.68, 0.8, 1.0) * 0.8 * softbox(q, vec2(0.86, -0.1), vec2(0.09, 0.75), s);
+    c += vec3(0.9) * 0.4 * softbox(q, vec2(0.0, 1.05), vec2(1.1, 0.07), s);
+  }
+  return c;
+}
+
+// ── Colour from physics ────────────────────────────────────────────────
+
+float bump(float x, float c, float w) {
+  float t = (x - c) / w;
+  return exp(-t * t);
+}
+/** A wavelength in nm → linear RGB (zero outside the visible range). */
+vec3 spectral(float nm) {
+  return vec3(
+    bump(nm, 608.0, 52.0) + 0.3 * bump(nm, 442.0, 22.0),
+    bump(nm, 536.0, 44.0),
+    bump(nm, 456.0, 34.0)
+  );
+}
+/** One grating lit by one light. hv: half vector in the tangent frame. */
+vec3 grating(vec2 hv, vec2 dir, float pitch, float sharp) {
+  float u = abs(dot(hv, dir)) * pitch;
+  float across = dot(hv, vec2(-dir.y, dir.x));
+  float lobe = exp(-across * across * sharp);
+  return (spectral(u) + 0.55 * spectral(u * 0.5) + 0.3 * spectral(u / 3.0)) * lobe;
+}
+/** Thin-film interference for a film nm thick: soft, pastel, angle-led. */
+vec3 film(float nm) {
+  vec3 phase = TAU * 2.0 * nm / vec3(640.0, 535.0, 455.0);
+  return 0.5 - 0.5 * cos(phase);
+}
+
+// ── Shared per-fragment state ──────────────────────────────────────────
+
+vec2 gP;      // card plane, long edge = 1, scaled by uFoilScale
+vec2 gTl;     // reflection in the card's tangent frame
+vec3 gR;      // world reflection
+vec3 gT, gB;  // tangent frame
+float gNoV;
+vec2 gKeyT;   // the key light's direction in the tangent frame
+vec2 gFill1, gFill2;
+
+vec2 toTangent(vec3 d) { return vec2(dot(d, gT), dot(d, gB)); }
+
+/** A grating under the whole rig. */
+vec3 rig(vec2 tl, vec2 dir, float pitch, float sharp) {
+  vec3 c = grating((tl - gKeyT) * 0.5, dir, pitch, sharp)
+    + grating((tl - gFill1) * 0.5, dir, pitch, sharp) * 0.34
+    + grating((tl - gFill2) * 0.5, dir, pitch, sharp) * 0.3;
+  // Overlapping orders wash to white; real foil stays a clean saturated band.
+  return max(c - vec3(min(c.r, min(c.g, c.b))) * 0.72, vec3(0.0));
+}
+
+/** The flake bed at one scale. */
+vec3 flakeLayer(vec2 p, float scale, float spread, float sharp, float keep) {
+  vec2 q = p * scale;
+  float aa = max(fwidth(q.x), 0.001);
+  vec2 cell = floor(q);
+  vec3 r = hash3(cell);
+  if (r.x > keep) return vec3(0.0);
+  vec3 r2 = hash3(cell + 91.7);
+  vec2 f = fract(q) - 0.5 - (r2.xy - 0.5) * 0.55;
+  float size = mix(0.2, 0.42, r2.z);
+  float core = smoothstep(size + aa, size - aa, length(f));
+  if (core <= 0.0) return vec3(0.0);
+  vec2 n = (vec2(r.y, r.z) - 0.5) * spread;
+  vec2 a = gTl - n * 2.0;
+  float lit = exp(-dot(a - gKeyT, a - gKeyT) * sharp)
+    + 0.45 * exp(-dot(a - gFill1, a - gFill1) * sharp)
+    + 0.4 * exp(-dot(a - gFill2, a - gFill2) * sharp);
+  vec3 tint = mix(vec3(1.0), spectral(410.0 + 280.0 * r2.x) * 1.6, 0.72);
+  return tint * core * lit;
+}
+
+vec3 flakes(float density) {
+  vec2 p = gP * uFoilScale;
+  return flakeLayer(p, 150.0, 1.5, 34.0, density) * 2.6
+    + flakeLayer(p + 3.7, 330.0, 1.7, 26.0, density) * 1.7;
+}
+
+// ── The foils ──────────────────────────────────────────────────────────
+
+vec3 foilSpectrum() {
+  float w = noise(gP * vec2(1.5, 2.2) + 7.0) * 0.7 + noise(gP * vec2(3.1, 4.4) + 3.0) * 0.3;
+  vec2 dir = normalize(vec2(1.0, 0.2));
+  vec2 t = gTl + (w - 0.5) * vec2(0.32, 0.12);
+  float along = dot(gP, dir);
+  float ribs = sin(along * 330.0);
+  t += dir * ribs * 0.012;
+  vec3 c = rig(t, dir, 3000.0, 2.4);
+  float pillars = 0.2 + 0.8 * pow(0.5 + 0.5 * cos(TAU * (along * 3.2 + t.x * 1.15)), 2.2);
+  return c * pillars * (0.82 + 0.18 * ribs) * 1.9 + studio(gR, 0.3) * 0.06;
+}
+
+float stars(vec2 p, float scale, float keep) {
+  vec2 q = p * scale;
+  float aa = max(fwidth(q.x), 0.001);
+  vec3 r = hash3(floor(q));
+  if (r.x > keep) return 0.0;
+  vec3 r2 = hash3(floor(q) + 13.1);
+  vec2 f = fract(q) - 0.5 - (r2.xy - 0.5) * 0.7;
+  float d = length(f);
+  float core = smoothstep(0.1 + aa, 0.02, d) * (0.3 + r.y * 0.9);
+  float glint = exp(-dot(gTl - (r2.yz - 0.5) * 1.5, gTl - (r2.yz - 0.5) * 1.5) * 9.0);
+  return core * (0.25 + 3.2 * glint);
+}
+
+vec3 foilCosmos() {
+  vec2 q = gP * 1.8 + gTl * 0.09;
+  float warp = fbm(q * 1.5 + 3.0);
+  float n = fbm(q + warp * 1.45);
+  float n2 = fbm(q * 2.4 + 21.0 + warp);
+  float cloud = smoothstep(0.32, 0.78, n);
+  float angle = dot(gTl - gKeyT * 0.5, vec2(0.75, 0.55));
+  vec3 neb = film(300.0 + 720.0 * n + 560.0 * angle);
+  vec3 deep = vec3(0.012, 0.012, 0.04);
+  vec3 c = deep + neb * neb * cloud * (0.3 + 1.5 * n2) * 1.35;
+  c += rig(gTl + (n - 0.5) * 0.5, normalize(vec2(0.6, 0.8)), 2500.0, 1.5) * cloud * 0.42;
+  c += vec3(0.9, 0.95, 1.0) * stars(gP + gTl * 0.022, 42.0, 0.3);
+  c += vec3(1.0, 0.93, 0.85) * stars(gP + gTl * 0.05 + 4.0, 76.0, 0.26) * 0.8;
+  c += vec3(0.82, 0.9, 1.0) * stars(gP + gTl * 0.1 + 9.0, 130.0, 0.2) * 0.5;
+  return c;
+}
+
+vec3 foilRadiant() {
+  const float C = 0.7071068;
+  vec2 q = mat2(C, C, -C, C) * gP * 34.0;
+  vec2 id = floor(q);
+  vec2 f = fract(q) - 0.5;
+  float odd = mod(id.x + id.y, 2.0);
+  vec2 dir = odd < 0.5 ? vec2(C, C) : vec2(-C, C);
+  // Each diamond is a shallow pyramid: four facets.
+  vec2 facet = (abs(f.x) > abs(f.y) ? vec2(sign(f.x), 0.0) : vec2(0.0, sign(f.y))) * 0.09;
+  facet = mat2(C, -C, C, C) * facet;
+  float w = fbm(gP * 1.6 + 3.0);
+  vec2 t = gTl - facet + (w - 0.5) * 0.28;
+  vec3 c = rig(t, dir, 2600.0, 3.2) * 1.9;
+  float web = smoothstep(0.5, 0.44, max(abs(f.x), abs(f.y)));
+  float streak = pow(max(0.0, 1.0 - abs(dot(t - gKeyT, dir)) * 2.2), 5.0);
+  c += vec3(1.0, 0.97, 0.92) * streak * 0.55 * web;
+  return c * (0.42 + 0.58 * web) + studio(gR, 0.5) * 0.16;
+}
+
+void voronoi(vec2 p, out vec2 cell, out float edge) {
+  vec2 n = floor(p);
+  vec2 f = p - n;
+  float best = 9.0;
+  vec2 bestV = vec2(0.0);
+  vec2 bestCell = vec2(0.0);
+  for (int j = -1; j <= 1; j++) {
+    for (int i = -1; i <= 1; i++) {
+      vec2 g = vec2(float(i), float(j));
+      vec2 v = g + hash3(n + g).xy - f;
+      float d = dot(v, v);
+      if (d < best) {
+        best = d;
+        bestV = v;
+        bestCell = n + g;
+      }
+    }
+  }
+  float e = 9.0;
+  for (int j = -2; j <= 2; j++) {
+    for (int i = -2; i <= 2; i++) {
+      vec2 g = vec2(float(i), float(j));
+      vec2 v = g + hash3(n + g).xy - f;
+      vec2 diff = v - bestV;
+      if (dot(diff, diff) > 1e-5) e = min(e, dot(0.5 * (bestV + v), normalize(diff)));
+    }
+  }
+  cell = bestCell;
+  edge = e;
+}
+
+vec3 foilIce() {
+  vec2 warp = (vec2(noise(gP * 5.0), noise(gP * 5.0 + 17.0)) - 0.5) * 0.09;
+  vec2 cell;
+  float edge;
+  voronoi((gP + warp) * 13.0, cell, edge);
+  vec3 r = hash3(cell + 4.0);
+  float a = r.x * TAU;
+  vec2 dir = vec2(cos(a), sin(a));
+  vec2 n = (r.yz - 0.5) * 1.1;
+  // Inside a shard the angle drifts a little, as a broken plane would.
+  float grain = fbm(gP * 26.0 + r.xy * 40.0);
+  vec2 t = gTl - n + (grain - 0.5) * 0.16;
+  vec3 c = rig(t, dir, 2300.0, 7.0) * 1.2;
+  c = mix(c, vec3(dot(c, vec3(0.33))) * vec3(0.8, 0.92, 1.0), 0.4);
+  float flash = exp(-dot(t - gKeyT, t - gKeyT) * 34.0) * (0.45 + 1.1 * grain);
+  c += mix(vec3(0.86, 0.94, 1.0), film(320.0 + 900.0 * r.x), 0.55) * flash * 1.9;
+  float crack = smoothstep(0.03, 0.0, edge);
+  return c * (1.0 - crack * 0.6) + studio(gR, 0.3) * (0.05 + 0.7 * crack);
+}
+
+vec3 foilChrome() {
+  vec2 p = gP * 2.2;
+  const float e = 0.02;
+  float h0 = fbm(p);
+  vec2 g = vec2(fbm(p + vec2(e, 0.0)) - h0, fbm(p + vec2(0.0, e)) - h0) / e;
+  float brush = noise(gP * vec2(5.0, 620.0)) - 0.5;
+  vec3 n = normalize(cross(gT, gB) + (gT * g.x + gB * g.y) * 0.05 + gT * brush * 0.012);
+  vec3 v = normalize(vec3(0.0, 0.0, uCam) - vP);
+  vec3 r = reflect(-v, n);
+  float soft = uSoft * 0.42;
+  vec3 s = vec3(0.012, 0.0, -0.012);
+  vec3 c = vec3(
+    studio(normalize(r + vec3(s.x, s.x, 0.0)), soft).r,
+    studio(r, soft).g,
+    studio(normalize(r + vec3(s.z, s.z, 0.0)), soft).b
+  );
+  vec3 horizon = vec3(0.1, 0.11, 0.16) * smoothstep(0.018, 0.0, abs(r.y + 0.08));
+  // Mirror metal sees the key at full power: hold it just past white.
+  c = c / (1.0 + c * 0.32);
+  return (c + horizon) * vec3(0.96, 0.97, 1.0) * 1.3 + film(280.0 + 420.0 * dot(r.xy, vec2(0.7, 0.7))) * 0.07;
+}
+
+vec3 foilGold() {
+  vec2 p = gP * 11.0;
+  const float e = 0.03;
+  float h = abs(fbm(p) - 0.5);
+  vec2 g = vec2(abs(fbm(p + vec2(e, 0.0)) - 0.5) - h, abs(fbm(p + vec2(0.0, e)) - 0.5) - h) / e;
+  float seam = smoothstep(0.04, 0.0, h);
+  vec3 n = normalize(cross(gT, gB) + (gT * g.x + gB * g.y) * 0.1);
+  vec3 v = normalize(vec3(0.0, 0.0, uCam) - vP);
+  vec3 r = reflect(-v, n);
+  vec3 env = studio(r, 0.1 + uSoft * 0.42);
+  float micro = 0.72 + 0.56 * noise(gP * 170.0);
+  // Leaf catches the key hard, but must not burn out into plain white.
+  env = env / (1.0 + env * 0.45);
+  vec3 c = env * micro * 1.5 + vec3(0.13, 0.115, 0.095);
+  c *= 1.0 - seam * 0.3;
+  c += rig(toTangent(r), normalize(vec2(1.0, 0.45)), 2500.0, 3.0) * 0.14;
+  return c;
+}
+
+vec3 foilPrism() {
+  // Equilateral triangles.
+  const float K = 0.8660254;
+  vec2 q = gP * 12.0;
+  vec2 s = vec2(q.x - q.y / (2.0 * K), q.y / K);
+  vec2 id = floor(s);
+  vec2 f = s - id;
+  float up = step(f.x + f.y, 1.0);
+  vec3 r = hash3(id * 2.0 + up);
+  float a = r.x * TAU;
+  vec2 dir = vec2(cos(a), sin(a));
+  vec2 n = (r.yz - 0.5) * 0.72;
+  vec2 t = gTl - n;
+  // Dispersion: each channel leaves the facet at a slightly different angle.
+  vec3 c = vec3(
+    rig(t + dir * 0.03, dir, 1900.0, 1.2).r,
+    rig(t, dir, 1900.0, 1.2).g,
+    rig(t - dir * 0.03, dir, 1900.0, 1.2).b
+  ) * 2.3;
+  float flash = exp(-dot(t - gKeyT, t - gKeyT) * 8.0);
+  vec3 tl = vec3(f.x, f.y, 1.0 - f.x - f.y);
+  float e = min(abs(tl.x), min(abs(tl.y), abs(tl.z)));
+  float line = smoothstep(0.0, 0.035, e);
+  c += vec3(1.0) * flash * 1.5;
+  return c * (0.55 + 0.45 * line) + studio(gR, 0.35) * 0.14 + vec3(0.8, 0.86, 1.0) * (1.0 - line) * 0.1;
+}
+
+vec3 foilPearl() {
+  float w = fbm(gP * 2.1 + 5.0);
+  float graze = 1.0 - gNoV;
+  float thick = 330.0 + 240.0 * w + 620.0 * graze + 300.0 * dot(gTl, vec2(0.6, 0.4));
+  vec3 f = film(thick);
+  vec3 soft = mix(vec3(dot(f, vec3(0.33))), f, 0.72);
+  float mica = noise(gP * 300.0);
+  float sheen = exp(-dot(gTl - gKeyT, gTl - gKeyT) * 1.3);
+  return soft * (0.42 + 0.95 * sheen) * (0.9 + 0.2 * mica) + vec3(1.0, 0.98, 0.96) * sheen * 0.32;
+}
+
+vec3 foilGlitter() {
+  vec2 p = gP;
+  vec3 c = flakeLayer(p, 110.0, 2.2, 17.0, 0.95) * 4.2
+    + flakeLayer(p + 2.3, 190.0, 2.4, 15.0, 0.95) * 3.4
+    + flakeLayer(p + 5.1, 340.0, 2.6, 13.0, 0.95) * 2.6;
+  float w = fbm(gP * 2.0);
+  c += rig(gTl + (w - 0.5) * 0.45, normalize(vec2(0.5, 0.86)), 2400.0, 1.1) * 0.26;
+  return c + studio(gR, 0.7) * 0.2;
+}
+
+vec3 foilDisc() {
+  vec2 d = gP;
+  float len = length(d) + 1e-4;
+  vec2 dir = d / len;
+  float rings = sin(len * 760.0);
+  vec2 t = gTl + dir * rings * 0.006;
+  vec3 c = rig(t, dir, 3600.0, 16.0) * 2.5;
+  // The bow-tie: the white streak through the centre.
+  float streak = exp(-pow(dot(t - gKeyT, vec2(-dir.y, dir.x)), 2.0) * 70.0)
+    * exp(-dot(t - gKeyT, t - gKeyT) * 0.9);
+  c += vec3(1.0, 0.98, 0.95) * streak * 1.3;
+  float track = 0.86 + 0.14 * sin(len * 62.0);
+  return c * track + studio(gR, 0.55) * 0.2;
+}
+
+vec3 foilSilk() {
+  vec2 q = gP * 2.3;
+  float wa = fbm(q + 3.0);
+  float wb = fbm(q * 1.2 + 11.0);
+  vec2 warp = q + vec2(wa, wb) * 2.1;
+  float fold = sin(warp.x * 3.1 + warp.y * 1.8);
+  float fold2 = cos(warp.x * 1.4 - warp.y * 2.7);
+  vec2 tilt = vec2(fold, fold2) * 0.34;
+  vec2 t = gTl + tilt;
+  float along = dot(t, vec2(0.8, 0.6));
+  vec3 f = film(360.0 + 520.0 * along + 200.0 * wa);
+  float lit = exp(-dot(t - gKeyT, t - gKeyT) * 0.9);
+  vec3 c = f * f * (0.3 + 1.7 * lit) * 1.3;
+  c += vec3(1.0, 0.96, 1.0) * pow(lit, 8.0) * 1.0;
+  return c + studio(gR, 0.6) * 0.14;
+}
+
+vec3 foilGuilloche() {
+  vec2 d = gP;
+  float r = length(d);
+  float th = atan(d.y, d.x);
+  float a = sin(r * 92.0 + 4.0 * sin(th * 12.0 + r * 8.0));
+  float b = sin(r * 92.0 - 4.0 * sin(th * 12.0 - r * 8.0));
+  float aa = max(fwidth(r) * 92.0, 0.01);
+  float line = max(smoothstep(0.14 + aa, 0.0, abs(a)), smoothstep(0.14 + aa, 0.0, abs(b)));
+  vec2 dir = normalize(vec2(cos(th * 3.0), sin(th * 3.0)) + vec2(0.001));
+  vec3 c = rig(gTl + dir * 0.05 * a, dir, 2800.0, 1.0) * 2.5;
+  return c * (0.14 + 0.86 * line) + studio(gR, 0.45) * (0.08 + 0.24 * line);
+}
+
+vec3 foilById(int id) {
+  if (id == 0) return foilSpectrum();
+  if (id == 1) return foilCosmos();
+  if (id == 2) return foilRadiant();
+  if (id == 3) return foilIce();
+  if (id == 4) return foilChrome();
+  if (id == 5) return foilGold();
+  if (id == 6) return foilPrism();
+  if (id == 7) return foilPearl();
+  if (id == 8) return foilGlitter();
+  if (id == 9) return foilDisc();
+  if (id == 10) return foilSilk();
+  return foilGuilloche();
+}
+
+vec3 hueChroma(vec3 c) {
+  float lum = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  if (uHue != 0.0) {
+    // Rotate around the grey axis.
+    float a = uHue;
+    vec3 k = vec3(0.57735);
+    c = c * cos(a) + cross(k, c) * sin(a) + k * dot(k, c) * (1.0 - cos(a));
+    c = max(c, vec3(0.0));
+  }
+  return max(mix(vec3(lum), c, uChroma), vec3(0.0));
+}
+
+// ── Materials ──────────────────────────────────────────────────────────
+
+/** Height of the embossing at uv: the drawn map, plus a little from the art. */
+float heightAt(sampler2D maps, sampler2D alb, vec2 uv) {
+  float drawn = textureLod(maps, uv, 1.1).g;
+  vec3 art = textureLod(alb, uv, 3.2).rgb;
+  return drawn + dot(art, vec3(0.33)) * 0.22;
+}
+
+vec3 shadeFace(sampler2D alb, sampler2D maps, vec3 n0, vec3 v, vec3 foilColor, out vec3 nOut) {
+  vec3 albedo = texture(alb, vUv).rgb;
+  vec4 m = texture(maps, vUv);
+  float h0 = heightAt(maps, alb, vUv);
+  float hx = heightAt(maps, alb, vUv + vec2(uTexel.x * 2.0, 0.0));
+  float hy = heightAt(maps, alb, vUv + vec2(0.0, uTexel.y * 2.0));
+  float side = uPart == 1 ? -1.0 : 1.0;
+  vec2 grad = vec2(hx - h0, hy - h0) * uRelief * 0.8;
+  vec3 n = normalize(n0 - gT * grad.x - gB * grad.y);
+  nOut = n;
+
+  float bare = m.r * uFrameFoil;
+  float through = m.b * uArtFoil;
+
+  vec3 r = reflect(-v, n);
+  float noV = max(dot(n, v), 0.0);
+  float keyLit = max(dot(n, normalize(vec3(uKey, 1.0))), 0.0);
+  float hemi = 0.5 + 0.5 * n.y;
+
+  // The print: lit paper, dimmed where metal replaces it.
+  float metal = clamp(bare * 0.88 + through * 0.26, 0.0, 0.92);
+  vec3 diffuse = albedo * (uAmbient * (0.82 + 0.18 * hemi) + 0.22 * keyLit * uKeyColor);
+  vec3 c = diffuse * (1.0 - metal);
+
+  // Bare foil takes the hue of what's painted there, never its darkness.
+  float top = max(albedo.r, max(albedo.g, albedo.b));
+  vec3 hueOf = albedo / max(top, 0.05);
+  vec3 stamped = mix(vec3(1.0), hueOf, smoothstep(0.08, 0.5, top) * 0.82);
+  // Metal never goes fully dark: a silver floor under the colour.
+  c += (foilColor + vec3(0.075) + studio(r, 0.8) * 0.07) * stamped * bare;
+  // Through ink: dark ink stops the foil, light ink lets it past, and the
+  // art's own colour survives at the highlights (the classic dodge look).
+  float lum = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
+  vec3 ink = pow(albedo, vec3(0.8)) * 1.25;
+  c += foilColor * ink * through;
+  c += albedo * dot(foilColor, vec3(0.33)) * through * (0.2 + lum * 0.6);
+
+  // Clear coat.
+  float fres = 0.96 * pow(1.0 - noV, 5.0);
+  vec3 coat = studio(r, 0.02 + uSoft * 0.25);
+  // Over black ink a wide coat reads as grey fog: there it stays a small,
+  // defined reflection, and leans on the lit print everywhere else.
+  float coatGain = uGlare * (fres + 0.075 * mix(0.2, 1.0, smoothstep(0.0, 0.5, lum + bare)));
+  c += coat * coatGain;
+  return c;
+}
+
+void main() {
+  vec3 v = normalize(vec3(0.0, 0.0, uCam) - vP);
+  // No card is dead flat: a slight bow spreads the reflection across the face,
+  // so a glare and a rainbow fit on it instead of filling or missing it.
+  vec3 n0 = normalize(vN);
+  gT = uRot * vec3(uPart == 1 ? -1.0 : 1.0, 0.0, 0.0);
+  gB = uRot * vec3(0.0, 1.0, 0.0);
+
+  if (uPart == 2) {
+    // The side wall: a laminate — sheet, core, sheet.
+    vec3 r = reflect(-v, n0);
+    float band = abs(vUv.y - 0.5) * 2.0;
+    float sheet = smoothstep(0.42, 0.56, band);
+    vec3 paper = mix(uEdgeColor, vec3(1.0), 0.28);
+    vec3 base = mix(uEdgeColor, paper, sheet);
+    float noV = max(dot(n0, v), 0.0);
+    vec3 c = base * (0.32 * uAmbient + 0.3 * max(dot(n0, normalize(vec3(uKey, 1.0))), 0.0));
+    c += studio(r, 0.3) * (0.35 + 0.65 * pow(1.0 - noV, 3.0));
+    c += film(380.0 + 500.0 * noV) * 0.09;
+    outColor = vec4(c, 1.0);
+    return;
+  }
+
+  vec2 local = vLocal.xy;
+  n0 = normalize(n0 + (gT * (uPart == 1 ? -local.x : local.x) + gB * local.y) * BOW);
+  gP = (uPart == 1 ? vec2(-local.x, local.y) : local) / uFoilScale;
+
+  // Everything the foils read is derived from the (embossed) normal.
+  vec3 keyDir = normalize(vec3(uKey, 1.0));
+  gKeyT = toTangent(keyDir);
+  gFill1 = toTangent(normalize(vec3(-0.62, 0.42, 1.0)));
+  gFill2 = toTangent(normalize(vec3(0.68, -0.34, 1.0)));
+
+  // First the emboss for the foil too — from the sheet shown most.
+  float hA = textureLod(uMapB, vUv, 1.1).g;
+  float hxB = textureLod(uMapB, vUv + vec2(uTexel.x * 2.0, 0.0), 1.1).g;
+  float hyB = textureLod(uMapB, vUv + vec2(0.0, uTexel.y * 2.0), 1.1).g;
+  vec3 nFoil = normalize(n0 - (gT * (hxB - hA) + gB * (hyB - hA)) * uRelief * 0.8);
+  gR = reflect(-v, nFoil);
+  gNoV = max(dot(nFoil, v), 0.0);
+  gTl = toTangent(gR);
+
+  vec3 foilC = foilById(uFoilB);
+  if (uFoilMix < 0.999) foilC = mix(foilById(uFoilA), foilC, uFoilMix);
+  // Flakes live on the flat face: on the bevel the normal sweeps through
+  // every angle and they would read as a string of beads.
+  float face = smoothstep(0.86, 0.995, dot(normalize(vN), cross(gT, gB)) * (uPart == 1 ? -1.0 : 1.0));
+  foilC += flakes(0.62) * uSparkle * (0.7 + uMotion * 1.1) * face;
+  // The bevel keeps the coat's clean rim light, with only a trace of the foil.
+  foilC *= mix(0.2, 1.0, face);
+  foilC = hueChroma(foilC) * uFoilGain * uFoilTint;
+  foilC *= 0.9 + uMotion * 0.45;
+
+  vec3 n;
+  vec3 c = shadeFace(uAlbB, uMapB, n0, v, foilC, n);
+  if (uSheetMix < 0.999) {
+    vec3 prev = shadeFace(uAlbA, uMapA, n0, v, foilC, n);
+    c = mix(prev, c, smoothstep(0.0, 1.0, uSheetMix));
+  }
+  outColor = vec4(c, 1.0);
+}`;
+
+export const FULLSCREEN_VERTEX = /* glsl */ `#version 300 es
+precision highp float;
+out vec2 vUv;
+void main() {
+  vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+  vUv = p;
+  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}`;
+
+/**
+ * The card's silhouette, for the stage: drawn small with the card's own mesh
+ * and pose, then blurred down a pyramid. The glow and the contact shadow are
+ * read from it, so they follow the real outline — the tilt, the ticket's
+ * bites, the badge's slot — and never a box around the card (owner,
+ * 2026-11-21). It carries the print's broad colour too (premultiplied by the
+ * coverage), so the light the card spills onto the stage is its own.
+ */
+export const MASK_FRAGMENT = /* glsl */ `#version 300 es
+precision highp float;
+in vec2 vUv;
+out vec4 outColor;
+uniform sampler2D uAlb;
+uniform float uWeight;    // 1 / the pyramid's levels: the sum stays under 1
+void main() {
+  vec3 art = textureLod(uAlb, vUv, 6.0).rgb;
+  outColor = vec4(art, 1.0) * uWeight;
+}`;
+
+/** The stage: a vignetted backdrop, the card's light spilling onto it, and its shadow. */
+export const STAGE_FRAGMENT = /* glsl */ `#version 300 es
+precision highp float;
+in vec2 vUv;
+out vec4 outColor;
+uniform vec3 uStage;
+uniform vec3 uGlowColor;
+uniform float uGlow;
+uniform float uTransparent;
+uniform sampler2D uMask;  // the blurred silhouette: rgb the print's colour, a about 1 inside
+uniform vec2 uDrop;       // how far below the card its shadow falls, in uv
+void main() {
+  vec4 near = texture(uMask, vUv);
+  vec4 low = texture(uMask, vUv + uDrop);
+  float cover = clamp(near.a, 0.0, 1.0);
+  // The print's hue at full brightness, leaning to the glow colour where the
+  // art is dark or grey (no hue worth spilling there).
+  vec3 art = near.rgb / max(near.a, 1e-4);
+  float top = max(art.r, max(art.g, art.b));
+  vec3 hue = art / max(top, 1e-4);
+  float sat = top > 1e-3 ? 1.0 - min(art.r, min(art.g, art.b)) / top : 0.0;
+  float glowLum = max(uGlowColor.r, max(uGlowColor.g, uGlowColor.b));
+  vec3 tint = mix(uGlowColor, hue * glowLum, smoothstep(0.1, 0.5, sat) * smoothstep(0.004, 0.04, top) * 0.7);
+  // A thin light hugging the outline, and a wide, faint spill around it.
+  float hug = pow(cover, 2.2);
+  float spill = cover * (1.0 - cover * 0.35);
+  vec3 glow = tint * (hug * 0.14 + spill * 0.11) * uGlow;
+  // Light from above throws the shadow a little down: soft, never a band.
+  float shadow = pow(clamp(low.a, 0.0, 1.0), 1.4) * 0.55;
+  float vig = 1.0 - 0.42 * smoothstep(0.35, 1.6, length(vUv * 2.0 - 1.0));
+  vec3 stage = uStage * vig * (1.0 - shadow);
+  if (uTransparent > 0.5) {
+    float a = clamp(max(glow.r, max(glow.g, glow.b)), 0.0, 1.0);
+    outColor = vec4(glow, a);
+    return;
+  }
+  outColor = vec4(stage + glow, 1.0);
+}`;
+
+export const BRIGHT_FRAGMENT = /* glsl */ `#version 300 es
+precision highp float;
+in vec2 vUv;
+out vec4 outColor;
+uniform sampler2D uTex;
+uniform float uThreshold;
+void main() {
+  vec3 c = texture(uTex, vUv).rgb;
+  float b = max(c.r, max(c.g, c.b));
+  float knee = uThreshold * 0.5;
+  float soft = clamp(b - uThreshold + knee, 0.0, 2.0 * knee);
+  soft = soft * soft / (4.0 * knee + 1e-4);
+  float w = max(soft, b - uThreshold) / max(b, 1e-4);
+  outColor = vec4(min(c * w, vec3(12.0)), 1.0);
+}`;
+
+/**
+ * A 13-tap downsample and a 9-tap tent upsample (soft, no box shimmer). They
+ * carry alpha too: the silhouette pyramid keeps its coverage there.
+ */
+export const DOWN_FRAGMENT = /* glsl */ `#version 300 es
+precision highp float;
+in vec2 vUv;
+out vec4 outColor;
+uniform sampler2D uTex;
+uniform vec2 uStep;
+void main() {
+  vec4 c = texture(uTex, vUv) * 0.25;
+  c += texture(uTex, vUv + uStep * vec2(-1.0, -1.0)) * 0.1875;
+  c += texture(uTex, vUv + uStep * vec2(1.0, -1.0)) * 0.1875;
+  c += texture(uTex, vUv + uStep * vec2(-1.0, 1.0)) * 0.1875;
+  c += texture(uTex, vUv + uStep * vec2(1.0, 1.0)) * 0.1875;
+  outColor = c;
+}`;
+
+export const UP_FRAGMENT = /* glsl */ `#version 300 es
+precision highp float;
+in vec2 vUv;
+out vec4 outColor;
+uniform sampler2D uTex;
+uniform vec2 uStep;
+void main() {
+  vec4 c = texture(uTex, vUv) * 4.0;
+  c += texture(uTex, vUv + uStep * vec2(-1.0, 0.0)) * 2.0;
+  c += texture(uTex, vUv + uStep * vec2(1.0, 0.0)) * 2.0;
+  c += texture(uTex, vUv + uStep * vec2(0.0, -1.0)) * 2.0;
+  c += texture(uTex, vUv + uStep * vec2(0.0, 1.0)) * 2.0;
+  c += texture(uTex, vUv + uStep * vec2(-1.0, -1.0));
+  c += texture(uTex, vUv + uStep * vec2(1.0, -1.0));
+  c += texture(uTex, vUv + uStep * vec2(-1.0, 1.0));
+  c += texture(uTex, vUv + uStep * vec2(1.0, 1.0));
+  outColor = c / 16.0;
+}`;
+
+/** Tone map only the highlights, so the printed art keeps its colours. */
+export const COMPOSITE_FRAGMENT = /* glsl */ `#version 300 es
+precision highp float;
+in vec2 vUv;
+out vec4 outColor;
+uniform sampler2D uTex;
+uniform sampler2D uBloom;
+uniform float uBloomGain;
+vec3 neutral(vec3 c) {
+  const float start = 0.76;
+  const float desat = 0.16;
+  float x = min(c.r, min(c.g, c.b));
+  float off = x < 0.08 ? x - 6.25 * x * x : 0.04;
+  c -= off;
+  float peak = max(c.r, max(c.g, c.b));
+  if (peak < start) return c;
+  float d = 1.0 - start;
+  float np = 1.0 - d * d / (peak + d - start);
+  c *= np / peak;
+  float g = 1.0 - 1.0 / (desat * (peak - np) + 1.0);
+  return mix(c, vec3(np), g);
+}
+vec3 toSrgb(vec3 c) {
+  c = clamp(c, 0.0, 1.0);
+  return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));
+}
+float ign(vec2 p) {
+  return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+}
+void main() {
+  vec4 src = texture(uTex, vUv);
+  vec3 bloom = texture(uBloom, vUv).rgb * uBloomGain;
+  vec3 c = neutral(src.rgb + bloom);
+  float a = clamp(max(src.a, max(bloom.r, max(bloom.g, bloom.b))), 0.0, 1.0);
+  // Premultiplied: colour stays as rendered, alpha only where stage is off.
+  vec3 s = toSrgb(c) + (ign(gl_FragCoord.xy) - 0.5) / 255.0;
+  outColor = vec4(s, a);
+}`;
+
+```
+
+## src/lib/holo-card/renderer.ts — verbatim
+```ts
+/**
+ * Holo Card — the WebGL2 renderer: draws one frame of a posed card. It owns
+ * the GL objects and nothing about time or input (see `engine.ts`), so the
+ * tile thumbnails can use it directly on an off-screen canvas.
+ *
+ * Why raw WebGL2 and not three: all the light is in one custom shader, so a
+ * scene graph and its PBR chunks would be weight without a job.
+ */
+
+import { buildCardMesh, VERTEX_STRIDE, type CardMesh, type CardShape } from "./geometry";
+import type { CardSheets, SheetSide } from "./compose";
+import {
+  BRIGHT_FRAGMENT,
+  CARD_FRAGMENT,
+  CARD_VERTEX,
+  COMPOSITE_FRAGMENT,
+  DOWN_FRAGMENT,
+  FULLSCREEN_VERTEX,
+  MASK_FRAGMENT,
+  STAGE_FRAGMENT,
+  UP_FRAGMENT,
+} from "./shaders";
+
+export type Rgb = readonly [number, number, number];
+
+/** Every number the shaders read that is not the pose. */
+export interface LookKnobs {
+  foilGain: number;
+  foilScale: number;
+  hue: number;
+  chroma: number;
+  sparkle: number;
+  artFoil: number;
+  frameFoil: number;
+  glare: number;
+  softness: number;
+  ambient: number;
+  bloom: number;
+  relief: number;
+  glow: number;
+}
+
+export interface LookColors {
+  foilTint: Rgb;
+  light: Rgb;
+  edge: Rgb;
+  background: Rgb;
+  glow: Rgb;
+}
+
+export interface FrameState {
+  yaw: number;
+  pitch: number;
+  roll: number;
+  scale: number;
+  /** The key light, on the plane z = 1. */
+  keyX: number;
+  keyY: number;
+  /** 0…1, how fast the card is turning. */
+  motion: number;
+  foilA: number;
+  foilB: number;
+  foilMix: number;
+  sheetMix: number;
+  knobs: LookKnobs;
+  colors: LookColors;
+  /** Drop the stage (export): only the card and its glow have alpha. */
+  transparent: boolean;
+}
+
+/** About a 26° vertical field of view: long enough to read as an object. */
+const FOCAL = 4.33;
+/** How much room the card leaves around it. */
+const FRAME_MARGIN = 1.2;
+const BLOOM_LEVELS = 4;
+/** The silhouette's blur pyramid: quarter size down to 1/128 (the stage reads the sum). */
+const MASK_LEVELS = 6;
+/** How far below the card its shadow falls, in card heights (on screen). */
+const SHADOW_DROP = 0.045;
+
+interface Slot {
+  width: number;
+  height: number;
+  front: { albedo: WebGLTexture; maps: WebGLTexture };
+  back: { albedo: WebGLTexture; maps: WebGLTexture };
+}
+
+interface Target {
+  fbo: WebGLFramebuffer;
+  tex: WebGLTexture;
+  w: number;
+  h: number;
+}
+
+type Uniforms = Record<string, WebGLUniformLocation | null>;
+interface Program {
+  program: WebGLProgram;
+  u: Uniforms;
+  /** The uniform names read into `u` once the program has linked. */
+  names: string[];
+}
+
+/**
+ * Where the programs are: `waiting` (two frames, so the new canvas's first
+ * frame is out before any compile is queued), `linking` (the driver compiles them in the
+ * background), `warming` (one off-screen frame behind a fence builds every
+ * pipeline), `ready` (the frame loop draws to the screen).
+ */
+type Phase = "waiting" | "linking" | "warming" | "ready" | "failed";
+
+const CARD_UNIFORMS = [
+  "uRot", "uOffset", "uScale", "uFocal", "uCam", "uAlbA", "uMapA", "uAlbB", "uMapB",
+  "uSheetMix", "uFoilA", "uFoilB", "uFoilMix", "uPart", "uCardSize", "uTexel", "uKey", "uKeyColor",
+  "uFoilTint", "uEdgeColor", "uFoilGain", "uFoilScale", "uHue", "uChroma", "uSparkle", "uArtFoil",
+  "uFrameFoil", "uGlare", "uSoft", "uAmbient", "uRelief", "uMotion",
+];
+
+/** Feature check by a throwaway context. The site's stage and tiles don't call
+ *  it (a context is a synchronous GPU round trip, seconds on a software GPU):
+ *  they construct a renderer and catch its error instead. */
+export const supportsHoloCard = (): boolean => {
+  try {
+    return Boolean(document.createElement("canvas").getContext("webgl2"));
+  } catch {
+    return false;
+  }
+};
+
+export class HoloRenderer {
+  readonly canvas: HTMLCanvasElement;
+  private gl: WebGL2RenderingContext;
+
+  private card!: Program;
+  private stage!: Program;
+  private mask!: Program;
+  private bright!: Program;
+  private down!: Program;
+  private up!: Program;
+  private composite!: Program;
+  private emptyVao!: WebGLVertexArrayObject;
+  private meshVao!: WebGLVertexArrayObject;
+  private meshBuffer!: WebGLBuffer;
+  private mesh: CardMesh | null = null;
+  private shape: CardShape | null = null;
+  private slots!: [Slot, Slot];
+  private lastSheets: CardSheets | null = null;
+  private lastSize = { w: 2, h: 2 };
+
+  private msaaFbo: WebGLFramebuffer | null = null;
+  private msaaColor: WebGLRenderbuffer | null = null;
+  private msaaDepth: WebGLRenderbuffer | null = null;
+  private scene: Target | null = null;
+  private chain: Target[] = [];
+  private maskChain: Target[] = [];
+  private hdrFormat: number = 0x881a; // RGBA16F
+  private hdrType: number = 0x140b; // HALF_FLOAT
+  private samples = 4;
+  private width = 2;
+  private height = 2;
+
+  /**
+   * The programs link in the background and are never waited on (owner task 6,
+   * 2026-12-04): reading a link status, or a uniform, right after compiling
+   * blocks until the driver is done — seconds for these seven on a slow GPU.
+   * `KHR_parallel_shader_compile` says when they are done; without it, a fence
+   * behind the links does. Then one frame is drawn off-screen behind a fence,
+   * which builds every pipeline (Metal, Vulkan and SwiftShader do that at the
+   * first draw), and only then does the loop draw to the screen. Until then
+   * `draw()` returns false and the canvas keeps what it had.
+   */
+  private phase: Phase = "waiting";
+  private waitFrames = 0;
+  private fence: WebGLSync | null = null;
+  private parallel: { COMPLETION_STATUS_KHR: number } | null = null;
+  private warmTarget: { fbo: WebGLFramebuffer; tex: WebGLTexture } | null = null;
+  /** Sheets handed in before the programs were linked: uploading a canvas is
+   *  a synchronous round trip that would wait behind the compiles, so they go
+   *  up once the links are done, before the warm-up. */
+  private sheetsQueued = false;
+  /** Fences behind the last frames drawn by {@link drawPaced}. */
+  private inFlight: WebGLSync[] = [];
+
+  /**
+   * True when the browser renders WebGL in software (no usable GPU: the
+   * context failed `failIfMajorPerformanceCaveat`). There a frame of the card
+   * at full size with 4× MSAA costs seconds of CPU, so MSAA is off and the
+   * engine starts at its lowest resolution step.
+   */
+  readonly software: boolean;
+
+  constructor(canvas: HTMLCanvasElement) {
+    this.canvas = canvas;
+    const attrs: WebGLContextAttributes = {
+      alpha: true,
+      premultipliedAlpha: true,
+      antialias: false,
+      depth: false,
+      stencil: false,
+      powerPreference: "high-performance",
+    };
+    // Ask for a hardware context first; a refused one leaves the canvas free
+    // for a second try, which is then the software renderer (no throwaway
+    // canvas, ~1 ms either way).
+    let gl = canvas.getContext("webgl2", { ...attrs, failIfMajorPerformanceCaveat: true });
+    this.software = !gl;
+    gl ??= canvas.getContext("webgl2", attrs);
+    if (!gl) throw new Error("WebGL2 is not available.");
+    this.gl = gl;
+    this.setup();
+  }
+
+  /** (Re)create every GL object — on construction and after a context loss. */
+  setup(): void {
+    const gl = this.gl;
+    const hdr =
+      gl.getExtension("EXT_color_buffer_float") || gl.getExtension("EXT_color_buffer_half_float");
+    if (!hdr) {
+      this.hdrFormat = gl.RGBA8;
+      this.hdrType = gl.UNSIGNED_BYTE;
+    }
+    this.samples = this.software ? 0 : Math.min(4, gl.getParameter(gl.MAX_SAMPLES) as number);
+    this.parallel = gl.getExtension("KHR_parallel_shader_compile") as { COMPLETION_STATUS_KHR: number } | null;
+    this.phase = "waiting";
+    this.waitFrames = 0;
+    this.inFlight = [];
+    this.fence = null;
+    this.warmTarget = null;
+
+    const empty = gl.createVertexArray();
+    const vao = gl.createVertexArray();
+    const buffer = gl.createBuffer();
+    const index = gl.createBuffer();
+    if (!empty || !vao || !buffer || !index) throw new Error("Couldn't create the card's buffers.");
+    this.emptyVao = empty;
+    this.meshVao = vao;
+    this.meshBuffer = buffer;
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, index);
+    const stride = VERTEX_STRIDE * 4;
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, stride, 0);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 3, gl.FLOAT, false, stride, 12);
+    gl.enableVertexAttribArray(2);
+    gl.vertexAttribPointer(2, 2, gl.FLOAT, false, stride, 24);
+    gl.bindVertexArray(null);
+
+    const side = () => ({ albedo: this.texture(), maps: this.texture() });
+    this.slots = [
+      { width: 1, height: 1, front: side(), back: side() },
+      { width: 1, height: 1, front: side(), back: side() },
+    ];
+
+    gl.disable(gl.BLEND);
+    gl.disable(gl.CULL_FACE);
+    gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
+
+    // After a context restore every old handle belongs to the lost context:
+    // forget them all, or allocate() deletes them (INVALID_OPERATION).
+    this.scene = null;
+    this.chain = [];
+    this.maskChain = [];
+    this.msaaFbo = null;
+    this.msaaColor = null;
+    this.msaaDepth = null;
+    this.allocate(this.lastSize.w, this.lastSize.h);
+    if (this.shape) this.setShape(this.shape);
+    this.sheetsQueued = this.lastSheets !== null;
+  }
+
+  get contextLost(): boolean {
+    return this.gl.isContextLost();
+  }
+
+  setShape(shape: CardShape): void {
+    this.shape = shape;
+    const gl = this.gl;
+    this.mesh = buildCardMesh(shape);
+    gl.bindVertexArray(this.meshVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.meshBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, this.mesh.vertices, gl.STATIC_DRAW);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, this.mesh.indices, gl.STATIC_DRAW);
+    gl.bindVertexArray(null);
+  }
+
+  /** Print new sheets on slot B, keeping what was on B in A for a cross-fade. */
+  setSheets(sheets: CardSheets): void {
+    if (this.phase !== "ready") return this.queueSheets(sheets);
+    const [a, b] = this.slots;
+    this.slots = [b, a];
+    this.uploadSlot(1, sheets);
+    this.lastSheets = sheets;
+  }
+
+  /** Both slots: no cross-fade source (the first print). */
+  setSheetsNoFade(sheets: CardSheets): void {
+    if (this.phase !== "ready") return this.queueSheets(sheets);
+    this.uploadSlot(0, sheets);
+    this.uploadSlot(1, sheets);
+    this.lastSheets = sheets;
+  }
+
+  /** Before the first frame there is nothing to cross-fade from: keep the
+   *  newest sheets and print them on both slots once ready. */
+  private queueSheets(sheets: CardSheets): void {
+    this.lastSheets = sheets;
+    this.sheetsQueued = true;
+  }
+
+  private uploadQueued(): void {
+    if (!this.sheetsQueued || !this.lastSheets) return;
+    this.sheetsQueued = false;
+    this.uploadSlot(0, this.lastSheets);
+    this.uploadSlot(1, this.lastSheets);
+  }
+
+  /** Back buffer size, in device pixels. */
+  resize(w: number, h: number): void {
+    const width = Math.max(2, Math.round(w));
+    const height = Math.max(2, Math.round(h));
+    if (width === this.width && height === this.height && this.scene) return;
+    // The canvas itself is sized when frames start (see `draw`): a resized
+    // canvas is presented, and presenting waits for the GPU's queue — the
+    // programs still compiling in it.
+    if (this.phase === "ready") this.sizeCanvas(width, height);
+    this.allocate(width, height);
+  }
+
+  /** The camera's distance for this shape and viewport. */
+  fitDistance(shape: CardShape, aspect: number): number {
+    return FOCAL * Math.max((shape.height / 2) * FRAME_MARGIN, ((shape.width / 2) * FRAME_MARGIN) / aspect);
+  }
+
+  /** True once frames go to the screen (the programs are linked and warm). */
+  get ready(): boolean {
+    return this.phase === "ready";
+  }
+
+  /**
+   * Draw one frame to the canvas. Returns false — and draws nothing — while
+   * the programs are still compiling (see {@link phase}); call it again on a
+   * later frame. The first calls use their frame for the off-screen warm-up.
+   */
+  draw(f: FrameState, cam: number): boolean {
+    if (!this.mesh || !this.shape || !this.scene || this.gl.isContextLost()) return false;
+    if (this.phase !== "ready" && !this.advance(f, cam)) return false;
+    this.sizeCanvas(this.width, this.height);
+    this.render(f, cam, null);
+    return true;
+  }
+
+  /**
+   * {@link draw} for a frame loop, paced by the GPU: at most two frames in
+   * flight. While the GPU has not finished the frame before last, the frame is
+   * skipped (false). A fast GPU never skips; a slow one (a software renderer,
+   * an old laptop) gets frames as fast as it can draw them instead of a queue
+   * of them — a page that presents the canvas would wait for that whole queue
+   * (seconds), and the frame-rate governor would never see the GPU's real pace.
+   */
+  drawPaced(f: FrameState, cam: number): boolean {
+    const gl = this.gl;
+    if (this.inFlight.length >= 2) {
+      const oldest = this.inFlight[0];
+      if (!gl.isContextLost() && gl.getSyncParameter(oldest, gl.SYNC_STATUS) !== gl.SIGNALED) return false;
+      if (!gl.isContextLost()) gl.deleteSync(oldest);
+      this.inFlight.shift();
+    }
+    if (!this.draw(f, cam)) return false;
+    const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    if (fence) this.inFlight.push(fence);
+    return true;
+  }
+
+  private sizeCanvas(width: number, height: number): void {
+    if (this.canvas.width !== width) this.canvas.width = width;
+    if (this.canvas.height !== height) this.canvas.height = height;
+  }
+
+  /**
+   * Finish the programs in this task, waiting for the driver if it is not done
+   * — for a capture that has to land now (a PNG export). The frame loop never
+   * calls it.
+   */
+  finishNow(): void {
+    const gl = this.gl;
+    if (this.phase === "ready" || this.phase === "failed" || gl.isContextLost()) return;
+    if (this.phase === "waiting") this.startLinks();
+    if (this.phase === "linking" && !this.link()) return;
+    this.dropFence();
+    this.dropWarmTarget();
+    this.phase = "ready";
+    this.uploadQueued();
+  }
+
+  /** Resolve once {@link draw} puts frames on screen, polling once a frame
+   *  (the warm-up draws `f` off-screen). False on a failed or lost context. */
+  whenReady(f: FrameState, cam: number): Promise<boolean> {
+    return new Promise((resolve) => {
+      const poll = () => {
+        if (this.phase === "failed" || this.gl.isContextLost()) return resolve(false);
+        if (this.phase === "ready" || (this.mesh && this.scene && this.advance(f, cam))) return resolve(true);
+        requestAnimationFrame(poll);
+      };
+      poll();
+    });
+  }
+
+  private get programs(): Program[] {
+    return [this.card, this.stage, this.mask, this.bright, this.down, this.up, this.composite];
+  }
+
+  /**
+   * Compile all seven and start their links. Queued behind a canvas's first
+   * presented frame: with software compositing that frame is read back, and
+   * a read-back waits for everything queued before it.
+   */
+  private startLinks(): void {
+    const gl = this.gl;
+    this.card = this.program(CARD_VERTEX, CARD_FRAGMENT, CARD_UNIFORMS);
+    this.stage = this.program(FULLSCREEN_VERTEX, STAGE_FRAGMENT, [
+      "uStage", "uGlowColor", "uGlow", "uTransparent", "uMask", "uDrop",
+    ]);
+    this.mask = this.program(CARD_VERTEX, MASK_FRAGMENT, ["uRot", "uOffset", "uScale", "uFocal", "uCam", "uAlb", "uWeight"]);
+    this.bright = this.program(FULLSCREEN_VERTEX, BRIGHT_FRAGMENT, ["uTex", "uThreshold"]);
+    this.down = this.program(FULLSCREEN_VERTEX, DOWN_FRAGMENT, ["uTex", "uStep"]);
+    this.up = this.program(FULLSCREEN_VERTEX, UP_FRAGMENT, ["uTex", "uStep"]);
+    this.composite = this.program(FULLSCREEN_VERTEX, COMPOSITE_FRAGMENT, ["uTex", "uBloom", "uBloomGain"]);
+    // The driver links in order, so a fence behind the last link signals once
+    // all are done (used when the extension is missing).
+    if (!this.parallel) {
+      this.fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      gl.flush();
+    }
+
+    this.phase = "linking";
+  }
+
+  /** One step of waiting → linking → warming → ready; true once ready. Never blocks. */
+  private advance(f: FrameState, cam: number): boolean {
+    const gl = this.gl;
+    if (this.phase === "failed") return false;
+    if (this.phase === "waiting") {
+      if (++this.waitFrames >= 2) this.startLinks();
+      return false;
+    }
+    if (this.phase === "linking") {
+      const parallel = this.parallel;
+      if (parallel) {
+        for (const p of this.programs) {
+          if (!gl.getProgramParameter(p.program, parallel.COMPLETION_STATUS_KHR)) return false;
+        }
+      } else if (this.fence) {
+        if (gl.getSyncParameter(this.fence, gl.SYNC_STATUS) !== gl.SIGNALED) return false;
+        this.dropFence();
+      }
+      if (!this.link()) return false;
+      // The print goes up first (the links are done, so the upload's round
+      // trip waits for nothing), so the warm-up samples the real textures: a
+      // software GPU builds its sampling code per texture format and filter.
+      this.uploadQueued();
+      // The warm-up: this frame, drawn into a small off-screen target in
+      // place of the canvas, then a fence. Nothing reaches the screen.
+      this.warmTarget = this.makeWarmTarget();
+      this.render(f, cam, this.warmTarget?.fbo ?? null);
+      this.fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      gl.flush();
+      this.phase = "warming";
+      return false;
+    }
+    if (this.phase === "warming") {
+      if (this.fence && gl.getSyncParameter(this.fence, gl.SYNC_STATUS) !== gl.SIGNALED) return false;
+      this.dropFence();
+      this.dropWarmTarget();
+      this.phase = "ready";
+      this.uploadQueued();
+    }
+    return true;
+  }
+
+  /** The link check and the uniform reads — cheap once the driver is done. */
+  private link(): boolean {
+    const gl = this.gl;
+    for (const p of this.programs) {
+      if (!gl.getProgramParameter(p.program, gl.LINK_STATUS) && !gl.isContextLost()) {
+        const logs = (gl.getAttachedShaders(p.program) ?? []).map((sh) => gl.getShaderInfoLog(sh)).filter(Boolean);
+        console.error(`Holo Card program failed to link: ${gl.getProgramInfoLog(p.program) ?? ""}\n${logs.join("\n")}`);
+        this.phase = "failed";
+        return false;
+      }
+      for (const name of p.names) p.u[name] = gl.getUniformLocation(p.program, name);
+    }
+    return true;
+  }
+
+  private dropWarmTarget(): void {
+    if (!this.warmTarget) return;
+    this.gl.deleteFramebuffer(this.warmTarget.fbo);
+    this.gl.deleteTexture(this.warmTarget.tex);
+    this.warmTarget = null;
+  }
+
+  private dropFence(): void {
+    if (this.fence) this.gl.deleteSync(this.fence);
+    this.fence = null;
+  }
+
+  /** The warm-up's stand-in for the canvas: RGBA8, like the default framebuffer. */
+  private makeWarmTarget(): { fbo: WebGLFramebuffer; tex: WebGLTexture } | null {
+    const gl = this.gl;
+    const tex = gl.createTexture();
+    const fbo = gl.createFramebuffer();
+    if (!tex || !fbo) return null;
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 4, 4, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    return { fbo, tex };
+  }
+
+  /** One frame; the last pass goes to `out` (null = the canvas). */
+  private render(f: FrameState, cam: number, out: WebGLFramebuffer | null): void {
+    const gl = this.gl;
+    if (!this.mesh || !this.shape || !this.scene) return;
+    const { width, height } = this;
+    const aspect = width / height;
+
+    const rot = rotationMatrix(f.yaw, f.pitch, f.roll);
+    const chain = this.chain;
+    const blit = (program: Program, target: Target, source: WebGLTexture) => {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, target.fbo);
+      gl.viewport(0, 0, target.w, target.h);
+      gl.useProgram(program.program);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, source);
+      gl.uniform1i(program.u.uTex, 0);
+    };
+    /** Down the pyramid, then back up adding every level: one soft falloff. */
+    const pyramid = (levels: Target[]) => {
+      for (let i = 1; i < levels.length; i++) {
+        blit(this.down, levels[i], levels[i - 1].tex);
+        gl.uniform2f(this.down.u.uStep, 1 / levels[i - 1].w, 1 / levels[i - 1].h);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+      }
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE);
+      for (let i = levels.length - 1; i > 0; i--) {
+        blit(this.up, levels[i - 1], levels[i].tex);
+        gl.uniform2f(this.up.u.uStep, 1 / levels[i].w, 1 / levels[i].h);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+      }
+      gl.disable(gl.BLEND);
+    };
+
+    // ── Silhouette ──
+    // The card's own outline, small, then blurred: the stage's glow and
+    // shadow are shaped by it, so they turn with the card and keep its bites.
+    const mask = this.maskChain;
+    if (mask.length) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, mask[0].fbo);
+      gl.viewport(0, 0, mask[0].w, mask[0].h);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.useProgram(this.mask.program);
+      const m = this.mask.u;
+      gl.uniformMatrix3fv(m.uRot, false, rot);
+      gl.uniform3f(m.uOffset, 0, 0, 0);
+      gl.uniform1f(m.uScale, f.scale);
+      gl.uniform2f(m.uFocal, FOCAL / aspect, FOCAL);
+      gl.uniform1f(m.uCam, cam);
+      gl.uniform1f(m.uWeight, 1 / mask.length);
+      gl.uniform1i(m.uAlb, 0);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindVertexArray(this.meshVao);
+      const { ranges } = this.mesh;
+      const print = this.slots[1];
+      // Only the side facing the camera, so front and back don't count twice.
+      gl.enable(gl.CULL_FACE);
+      gl.cullFace(gl.BACK);
+      gl.bindTexture(gl.TEXTURE_2D, print.front.albedo);
+      gl.drawElements(gl.TRIANGLES, ranges.front.count, gl.UNSIGNED_INT, ranges.front.first * 4);
+      gl.drawElements(gl.TRIANGLES, ranges.edge.count, gl.UNSIGNED_INT, ranges.edge.first * 4);
+      gl.bindTexture(gl.TEXTURE_2D, print.back.albedo);
+      gl.drawElements(gl.TRIANGLES, ranges.back.count, gl.UNSIGNED_INT, ranges.back.first * 4);
+      gl.disable(gl.CULL_FACE);
+      gl.bindVertexArray(this.emptyVao);
+      pyramid(mask);
+    }
+
+    // ── Scene ──
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.msaaFbo ?? this.scene.fbo);
+    gl.viewport(0, 0, width, height);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clearDepth(1);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+    // Stage and glow.
+    gl.disable(gl.DEPTH_TEST);
+    gl.bindVertexArray(this.emptyVao);
+    gl.useProgram(this.stage.program);
+    const s = this.stage.u;
+    gl.uniform3fv(s.uStage, f.colors.background);
+    gl.uniform3fv(s.uGlowColor, f.colors.glow);
+    gl.uniform1f(s.uGlow, f.knobs.glow);
+    gl.uniform1f(s.uTransparent, f.transparent ? 1 : 0);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, mask[0]?.tex ?? null);
+    gl.uniform1i(s.uMask, 0);
+    // The card's height on screen, in uv: the shadow falls a share of it.
+    const cardUv = (this.shape.height * f.scale * FOCAL) / cam / 2;
+    gl.uniform2f(s.uDrop, 0, cardUv * SHADOW_DROP);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+    // The card.
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LEQUAL);
+    gl.enable(gl.CULL_FACE);
+    gl.cullFace(gl.BACK);
+    gl.useProgram(this.card.program);
+    const u = this.card.u;
+    gl.uniformMatrix3fv(u.uRot, false, rot);
+    gl.uniform3f(u.uOffset, 0, 0, 0);
+    gl.uniform1f(u.uScale, f.scale);
+    gl.uniform2f(u.uFocal, FOCAL / aspect, FOCAL);
+    gl.uniform1f(u.uCam, cam);
+    gl.uniform1f(u.uSheetMix, f.sheetMix);
+    gl.uniform1i(u.uFoilA, f.foilA);
+    gl.uniform1i(u.uFoilB, f.foilB);
+    gl.uniform1f(u.uFoilMix, f.foilMix);
+    gl.uniform2f(u.uCardSize, this.shape.width, this.shape.height);
+    gl.uniform2f(u.uTexel, 1 / this.slots[1].width, 1 / this.slots[1].height);
+    gl.uniform2f(u.uKey, f.keyX, f.keyY);
+    gl.uniform3fv(u.uKeyColor, f.colors.light);
+    gl.uniform3fv(u.uFoilTint, f.colors.foilTint);
+    gl.uniform3fv(u.uEdgeColor, f.colors.edge);
+    const k = f.knobs;
+    gl.uniform1f(u.uFoilGain, k.foilGain);
+    gl.uniform1f(u.uFoilScale, k.foilScale);
+    gl.uniform1f(u.uHue, (k.hue * Math.PI) / 180);
+    gl.uniform1f(u.uChroma, k.chroma);
+    gl.uniform1f(u.uSparkle, k.sparkle);
+    gl.uniform1f(u.uArtFoil, k.artFoil);
+    gl.uniform1f(u.uFrameFoil, k.frameFoil);
+    gl.uniform1f(u.uGlare, k.glare);
+    gl.uniform1f(u.uSoft, k.softness);
+    gl.uniform1f(u.uAmbient, k.ambient);
+    gl.uniform1f(u.uRelief, k.relief);
+    gl.uniform1f(u.uMotion, f.motion);
+    gl.uniform1i(u.uAlbA, 0);
+    gl.uniform1i(u.uMapA, 1);
+    gl.uniform1i(u.uAlbB, 2);
+    gl.uniform1i(u.uMapB, 3);
+
+    gl.bindVertexArray(this.meshVao);
+    const face = (part: number, a: SheetSide2, b: SheetSide2, first: number, count: number) => {
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, a.albedo);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, a.maps);
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, b.albedo);
+      gl.activeTexture(gl.TEXTURE3);
+      gl.bindTexture(gl.TEXTURE_2D, b.maps);
+      gl.uniform1i(u.uPart, part);
+      gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, first * 4);
+    };
+    const { ranges } = this.mesh;
+    const [sa, sb] = this.slots;
+    face(0, sa.front, sb.front, ranges.front.first, ranges.front.count);
+    face(1, sa.back, sb.back, ranges.back.first, ranges.back.count);
+    face(2, sa.front, sb.front, ranges.edge.first, ranges.edge.count);
+    gl.bindVertexArray(this.emptyVao);
+    gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.CULL_FACE);
+
+    // ── Resolve ──
+    if (this.msaaFbo) {
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.msaaFbo);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.scene.fbo);
+      gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+    }
+
+    // ── Bloom ──
+    if (chain.length) {
+      blit(this.bright, chain[0], this.scene.tex);
+      gl.uniform1f(this.bright.u.uThreshold, this.hdrType === gl.UNSIGNED_BYTE ? 0.88 : 1.0);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      pyramid(chain);
+    }
+
+    // ── Out ──
+    gl.bindFramebuffer(gl.FRAMEBUFFER, out);
+    if (out) gl.viewport(0, 0, 4, 4);
+    else gl.viewport(0, 0, width, height);
+    gl.useProgram(this.composite.program);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.scene.tex);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, chain[0]?.tex ?? this.scene.tex);
+    gl.uniform1i(this.composite.u.uTex, 0);
+    gl.uniform1i(this.composite.u.uBloom, 1);
+    gl.uniform1f(this.composite.u.uBloomGain, chain.length ? f.knobs.bloom * 0.55 : 0);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.bindVertexArray(null);
+  }
+
+  dispose(): void {
+    this.gl.getExtension("WEBGL_lose_context")?.loseContext();
+  }
+
+  // ── internals ──────────────────────────────────────────────────────
+
+  /** Compile and start the link — no status read, no uniform read (see
+   *  {@link phase}); {@link link} reads both once the driver is done. */
+  private program(vs: string, fs: string, uniforms: string[]): Program {
+    const gl = this.gl;
+    const compile = (type: number, source: string) => {
+      const shader = gl.createShader(type);
+      if (!shader) throw new Error("Couldn't create a shader.");
+      gl.shaderSource(shader, source);
+      gl.compileShader(shader);
+      return shader;
+    };
+    const program = gl.createProgram();
+    if (!program) throw new Error("Couldn't create a program.");
+    const v = compile(gl.VERTEX_SHADER, vs);
+    const f = compile(gl.FRAGMENT_SHADER, fs);
+    gl.attachShader(program, v);
+    gl.attachShader(program, f);
+    gl.linkProgram(program);
+    // Flagged for deletion; they live (and keep their logs) while attached.
+    gl.deleteShader(v);
+    gl.deleteShader(f);
+    return { program, u: {}, names: uniforms };
+  }
+
+  private texture(): WebGLTexture {
+    const gl = this.gl;
+    const tex = gl.createTexture();
+    if (!tex) throw new Error("Couldn't create a texture.");
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255]));
+    return tex;
+  }
+
+  private uploadSide(target: { albedo: WebGLTexture; maps: WebGLTexture }, side: SheetSide): void {
+    const gl = this.gl;
+    const aniso = gl.getExtension("EXT_texture_filter_anisotropic");
+    const put = (tex: WebGLTexture, internal: number, source: HTMLCanvasElement) => {
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+      gl.texImage2D(gl.TEXTURE_2D, 0, internal, gl.RGBA, gl.UNSIGNED_BYTE, source);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      if (aniso) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, 8);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    };
+    put(target.albedo, gl.SRGB8_ALPHA8, side.albedo);
+    put(target.maps, gl.RGBA8, side.maps);
+  }
+
+  private uploadSlot(i: 0 | 1, sheets: CardSheets): void {
+    const slot = this.slots[i];
+    slot.width = sheets.front.maps.width;
+    slot.height = sheets.front.maps.height;
+    this.uploadSide(slot.front, sheets.front);
+    this.uploadSide(slot.back, sheets.back);
+  }
+
+  private target(w: number, h: number): Target {
+    const gl = this.gl;
+    const tex = gl.createTexture();
+    const fbo = gl.createFramebuffer();
+    if (!tex || !fbo) throw new Error("Couldn't create a render target.");
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texImage2D(
+      gl.TEXTURE_2D,
+      0,
+      this.hdrFormat,
+      w,
+      h,
+      0,
+      gl.RGBA,
+      this.hdrType,
+      null,
+    );
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    return { fbo, tex, w, h };
+  }
+
+  private allocate(w: number, h: number): void {
+    const gl = this.gl;
+    this.width = w;
+    this.height = h;
+    this.lastSize = { w, h };
+    const drop = (t: Target) => {
+      gl.deleteTexture(t.tex);
+      gl.deleteFramebuffer(t.fbo);
+    };
+    if (this.scene) drop(this.scene);
+    this.chain.forEach(drop);
+    this.maskChain.forEach(drop);
+    if (this.msaaFbo) gl.deleteFramebuffer(this.msaaFbo);
+    if (this.msaaColor) gl.deleteRenderbuffer(this.msaaColor);
+    if (this.msaaDepth) gl.deleteRenderbuffer(this.msaaDepth);
+    this.msaaFbo = null;
+    this.msaaColor = null;
+    this.msaaDepth = null;
+
+    this.scene = this.target(w, h);
+    this.chain = [];
+    let cw = Math.max(2, w >> 2);
+    let ch = Math.max(2, h >> 2);
+    for (let i = 0; i < BLOOM_LEVELS; i++) {
+      this.chain.push(this.target(cw, ch));
+      cw = Math.max(2, cw >> 1);
+      ch = Math.max(2, ch >> 1);
+    }
+    this.maskChain = [];
+    cw = Math.max(2, w >> 2);
+    ch = Math.max(2, h >> 2);
+    for (let i = 0; i < MASK_LEVELS; i++) {
+      this.maskChain.push(this.target(cw, ch));
+      cw = Math.max(2, cw >> 1);
+      ch = Math.max(2, ch >> 1);
+    }
+
+    const fbo = gl.createFramebuffer();
+    const color = gl.createRenderbuffer();
+    const depth = gl.createRenderbuffer();
+    if (!fbo || !color || !depth) return;
+    gl.bindRenderbuffer(gl.RENDERBUFFER, color);
+    gl.renderbufferStorageMultisample(gl.RENDERBUFFER, this.samples, this.hdrFormat, w, h);
+    gl.bindRenderbuffer(gl.RENDERBUFFER, depth);
+    gl.renderbufferStorageMultisample(gl.RENDERBUFFER, this.samples, gl.DEPTH_COMPONENT24, w, h);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, color);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    this.msaaFbo = fbo;
+    this.msaaColor = color;
+    this.msaaDepth = depth;
+  }
+}
+
+type SheetSide2 = { albedo: WebGLTexture; maps: WebGLTexture };
+
+/** Column-major rotation: yaw (y), then pitch (x), then roll (z). */
+export const rotationMatrix = (yaw: number, pitch: number, roll: number): Float32Array => {
+  const cy = Math.cos(yaw);
+  const sy = Math.sin(yaw);
+  const cp = Math.cos(pitch);
+  const sp = Math.sin(pitch);
+  const cr = Math.cos(roll);
+  const sr = Math.sin(roll);
+  // R = Rx(pitch) · Ry(yaw) · Rz(roll)
+  const m00 = cy * cr;
+  const m01 = -cy * sr;
+  const m02 = sy;
+  const m10 = sp * sy * cr + cp * sr;
+  const m11 = -sp * sy * sr + cp * cr;
+  const m12 = -sp * cy;
+  const m20 = -cp * sy * cr + sp * sr;
+  const m21 = cp * sy * sr + sp * cr;
+  const m22 = cp * cy;
+  return new Float32Array([m00, m10, m20, m01, m11, m21, m02, m12, m22]);
+};
+
+```
+
+## src/lib/holo-card/engine.ts — verbatim
+```ts
+/**
+ * Holo Card — the live card: pointer, springs, gyro, the look's cross-fades
+ * and the render loop around {@link HoloRenderer}.
+ *
+ * The tilt is a real under-damped spring integrated at a fixed step (so it
+ * overshoots and settles the same at any frame rate). The key light is placed
+ * each frame so its reflection lands under the pointer given the current tilt
+ * — a glare that follows the cursor and still comes from the geometry.
+ */
+
+import {
+  foilIndex,
+  sameSilhouette,
+  shapeOf,
+  type HoloSettings,
+  type HoloTemplate,
+} from "@/data/holo-card-presets";
+import type { CardShape } from "./geometry";
+import type { CardSheets } from "./compose";
+import { HoloRenderer, type FrameState, type LookColors, type LookKnobs, type Rgb } from "./renderer";
+
+const srgbToLinear = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+export const hexLinear = (hex: string): Rgb => [
+  srgbToLinear(parseInt(hex.slice(1, 3), 16) / 255),
+  srgbToLinear(parseInt(hex.slice(3, 5), 16) / 255),
+  srgbToLinear(parseInt(hex.slice(5, 7), 16) / 255),
+];
+
+export const knobsOf = (s: HoloSettings): LookKnobs => ({
+  foilGain: s.foilGain,
+  foilScale: s.foilScale,
+  hue: s.hue,
+  chroma: s.chroma,
+  sparkle: s.sparkle,
+  artFoil: s.artFoil,
+  frameFoil: s.frameFoil,
+  glare: s.glare,
+  softness: s.softness,
+  ambient: s.ambient,
+  bloom: s.bloom,
+  relief: s.relief,
+  glow: s.glow,
+});
+
+export const colorsOf = (s: HoloSettings): LookColors => ({
+  foilTint: hexLinear(s.foilTint),
+  light: hexLinear(s.lightColor),
+  edge: hexLinear(s.edge),
+  background: hexLinear(s.background),
+  glow: hexLinear(s.glowColor),
+});
+
+/** Device pixels: never past 2×, and never past about 4 MP. */
+const MAX_DPR = 2;
+const MAX_PIXELS = 4.2e6;
+/** Fixed spring step. */
+const STEP = 1 / 240;
+/** A horizontal drag this many card-widths turns the card by π. */
+const FLIP_DRAG = 1.1;
+/** The face's slight bow, as in the shader (`BOW`). */
+const CARD_BOW = 0.3;
+/** Below this (px) a press is a click, not a drag. */
+const DRAG_SLOP = 5;
+
+interface Spring {
+  x: number;
+  v: number;
+}
+
+const lerpColor = (a: Rgb, b: Rgb, t: number): Rgb => [
+  a[0] + (b[0] - a[0]) * t,
+  a[1] + (b[1] - a[1]) * t,
+  a[2] + (b[2] - a[2]) * t,
+];
+
+const easeInOut = (t: number) => t * t * (3 - 2 * t);
+
+/** Rotate a colour around the grey axis (the glow follows the foil's sweep). */
+const rotateHue = (c: Rgb, a: number): Rgb => {
+  const k = 0.57735;
+  const cos = Math.cos(a);
+  const sin = Math.sin(a);
+  const dot = (c[0] + c[1] + c[2]) * k * (1 - cos);
+  return [
+    Math.max(0, c[0] * cos + (k * c[2] - k * c[1]) * sin + k * dot),
+    Math.max(0, c[1] * cos + (k * c[0] - k * c[2]) * sin + k * dot),
+    Math.max(0, c[2] * cos + (k * c[1] - k * c[0]) * sin + k * dot),
+  ];
+};
+
+export class HoloCard {
+  readonly canvas: HTMLCanvasElement;
+  private readonly container: HTMLElement;
+  private readonly renderer: HoloRenderer;
+  private readonly reducedMotion: boolean;
+  private readonly isStatic: boolean;
+
+  private settings: HoloSettings;
+  private template: HoloTemplate;
+  private shape: CardShape;
+  private shapeKey = "";
+
+  // Pose.
+  private readonly yaw: Spring = { x: 0, v: 0 };
+  private readonly pitch: Spring = { x: 0, v: 0 };
+  private readonly flip: Spring = { x: 0, v: 0 };
+  private readonly pop: Spring = { x: 1, v: 0 };
+  private flipTarget = 0;
+  private motion = 0;
+  private idleClock = 0;
+
+  // Input.
+  private readonly pointer = { x: 0, y: 0, over: false, lastMove: -1e9 };
+  /** The virtual pointer the light follows, card-relative in −1…1. */
+  private readonly aim = { x: 0.15, y: 0.4 };
+  private drag: { id: number; startX: number; startFlip: number; moved: boolean } | null = null;
+  private gyro: { x: number; y: number; baseBeta: number | null; baseGamma: number } | null = null;
+  private gyroAsked = false;
+  private readonly gyroAim = { x: 0, y: 0 };
+  /** A pose held for a capture (thumbnails, card still): overrides the input. */
+  private held: { yaw: number; pitch: number } | null = null;
+
+  // Look.
+  private readonly knobs: LookKnobs;
+  private colors: LookColors;
+  private fade: { start: number; dur: number; knobs: LookKnobs; colors: LookColors } | null = null;
+  private foilA: number;
+  private foilB: number;
+  private foilMix = 1;
+  private foilFadeFrom = 0;
+  private sheetMix = 1;
+  private sheetFade: { start: number; dur: number } | null = null;
+  /** A print waiting for the spin's edge-on moment. */
+  private pending: { sheets: CardSheets; shape: CardShape; template: HoloTemplate; at: number } | null = null;
+
+  // Loop.
+  private raf = 0;
+  private last = performance.now();
+  /** When the loop last put a frame on screen (0: not yet). */
+  private lastDrawn = 0;
+  private visible = true;
+  private disposed = false;
+  private camera = 3;
+  private cameraTarget = 3;
+  private width = 1;
+  private height = 1;
+  private dpr = 1;
+  private adaptive = 1;
+  private frameTimes = 0;
+  private frameCount = 0;
+  private readonly resizeObserver: ResizeObserver;
+  private readonly intersectionObserver: IntersectionObserver;
+
+  /**
+   * `reducedMotion` — no sway, spin or gyro. Default: the visitor's
+   * `prefers-reduced-motion`; a host that ignores the OS setting passes its
+   * own flag.
+   */
+  constructor(
+    container: HTMLElement,
+    canvas: HTMLCanvasElement,
+    settings: HoloSettings,
+    isStatic = false,
+    reducedMotion?: boolean,
+  ) {
+    this.container = container;
+    this.canvas = canvas;
+    this.settings = settings;
+    this.isStatic = isStatic;
+    this.template = settings.template;
+    this.shape = shapeOf(settings.template, settings.radius, settings.thickness);
+    this.knobs = knobsOf(settings);
+    this.colors = colorsOf(settings);
+    this.foilA = foilIndex(settings.foil);
+    this.foilB = this.foilA;
+    this.reducedMotion =
+      reducedMotion ?? window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+
+    this.renderer = new HoloRenderer(canvas);
+    // A software renderer starts at the governor's floor instead of stepping
+    // down to it frame by frozen frame.
+    if (this.renderer.software) this.adaptive = 0.5;
+    this.renderer.setShape(this.shape);
+    this.shapeKey = this.keyOf(settings);
+
+    container.addEventListener("pointermove", this.onMove);
+    container.addEventListener("pointerdown", this.onDown);
+    container.addEventListener("pointerup", this.onUp);
+    container.addEventListener("pointercancel", this.onUp);
+    container.addEventListener("pointerleave", this.onLeave);
+    canvas.addEventListener("webglcontextlost", this.onLost);
+    canvas.addEventListener("webglcontextrestored", this.onRestored);
+    if (!this.reducedMotion) window.addEventListener("deviceorientation", this.onOrientation);
+
+    this.resizeObserver = new ResizeObserver(this.resize);
+    this.resizeObserver.observe(container);
+    this.intersectionObserver = new IntersectionObserver(([entry]) => {
+      this.visible = entry.isIntersecting;
+      this.wake();
+    });
+    this.intersectionObserver.observe(container);
+
+    this.resize();
+    this.camera = this.cameraTarget;
+    this.wake();
+  }
+
+  /** Replace the knobs. Numbers and colours ease on their own; a new foil fades. */
+  setSettings(settings: HoloSettings): void {
+    this.settings = settings;
+    const nextFoil = foilIndex(settings.foil);
+    if (nextFoil !== this.foilB) {
+      this.foilA = this.foilMix >= 0.5 ? this.foilB : this.foilA;
+      this.foilB = nextFoil;
+      this.foilMix = 0;
+      this.foilFadeFrom = performance.now();
+    }
+    // A radius or thickness edit is a geometry rebuild, immediately.
+    const key = this.keyOf(settings);
+    if (key !== this.shapeKey && !this.pending && settings.template === this.template) {
+      this.shape = shapeOf(settings.template, settings.radius, settings.thickness);
+      this.shapeKey = key;
+      this.renderer.setShape(this.shape);
+      this.updateCamera();
+    }
+    this.wake();
+  }
+
+  /**
+   * Cross-fade to the settings set next (a look switch): colours and knobs ease
+   * from what is on screen over `seconds`, on one smoothstep, instead of the
+   * quick direct-edit ease.
+   */
+  fadeLook(seconds: number): void {
+    this.fade = {
+      start: performance.now(),
+      dur: Math.max(1, seconds * 1000),
+      knobs: { ...this.knobs },
+      colors: { ...this.colors },
+    };
+    this.wake();
+  }
+
+  /**
+   * Show a new print. A different silhouette spins the card and swaps while it
+   * is edge-on; the same silhouette cross-fades over `fade` seconds.
+   */
+  setSheets(
+    sheets: CardSheets,
+    opts: { settings: HoloSettings; fade: number },
+  ): void {
+    const next = opts.settings.template;
+    const shape = shapeOf(next, opts.settings.radius, opts.settings.thickness);
+    const spin = !sameSilhouette(this.template, next);
+    if (spin && !this.reducedMotion && !this.isStatic && !this.neverPrinted) {
+      // Keep the side facing us; a full turn brings it back around.
+      if (this.pending) {
+        // Already turning: this print just takes the waiting one's place.
+        this.pending = { ...this.pending, sheets, shape, template: next };
+      } else {
+        this.pending = { sheets, shape, template: next, at: this.flipTarget + Math.PI / 2 };
+        this.flipTarget += Math.PI * 2;
+        this.flip.v += 7;
+      }
+      this.wake();
+      return;
+    }
+    this.pending = null;
+    this.printNow(sheets, shape, next, this.neverPrinted ? 0 : opts.fade);
+    this.neverPrinted = false;
+    this.wake();
+  }
+
+  private neverPrinted = true;
+
+  private printNow(sheets: CardSheets, shape: CardShape, template: HoloTemplate, fade: number): void {
+    this.template = template;
+    this.shape = shape;
+    this.shapeKey = this.keyOf(this.settings);
+    this.renderer.setShape(shape);
+    if (fade > 0) {
+      this.renderer.setSheets(sheets);
+      this.sheetMix = 0;
+      this.sheetFade = { start: performance.now(), dur: fade * 1000 };
+    } else {
+      this.renderer.setSheetsNoFade(sheets);
+      this.sheetMix = 1;
+      this.sheetFade = null;
+    }
+    this.updateCamera();
+  }
+
+  /** Flip to the other side on a spring. */
+  flipOver(): void {
+    this.flipTarget += Math.PI;
+    this.wake();
+  }
+
+  /** Hold a pose (a capture); `null` hands it back to the pointer. */
+  holdPose(pose: { yaw: number; pitch: number } | null): void {
+    this.held = pose;
+    this.wake();
+  }
+
+  /** WebGL runs in software here (see `HoloRenderer.software`). */
+  get software(): boolean {
+    return this.renderer.software;
+  }
+
+  /** Draw one frame at a size, in this task — for a PNG grab. */
+  capture(
+    width: number,
+    height: number,
+    target: CanvasRenderingContext2D,
+    transparent: boolean,
+  ): void {
+    const renderer = this.renderer;
+    // A grab lands in this task, so the programs finish now if they haven't.
+    renderer.finishNow();
+    const prev = { w: this.canvas.width, h: this.canvas.height };
+    renderer.resize(width, height);
+    const cam = renderer.fitDistance(this.shape, width / height);
+    renderer.draw(this.frameState(transparent), cam);
+    target.drawImage(this.canvas, 0, 0, target.canvas.width, target.canvas.height);
+    renderer.resize(prev.w, prev.h);
+    this.renderNow();
+  }
+
+  /** Draw one frame now, without advancing time. */
+  renderNow(): void {
+    this.renderer.draw(this.frameState(false), this.camera);
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    this.visible = false;
+    cancelAnimationFrame(this.raf);
+    this.raf = 0;
+    this.resizeObserver.disconnect();
+    this.intersectionObserver.disconnect();
+    const c = this.container;
+    c.removeEventListener("pointermove", this.onMove);
+    c.removeEventListener("pointerdown", this.onDown);
+    c.removeEventListener("pointerup", this.onUp);
+    c.removeEventListener("pointercancel", this.onUp);
+    c.removeEventListener("pointerleave", this.onLeave);
+    this.canvas.removeEventListener("webglcontextlost", this.onLost);
+    this.canvas.removeEventListener("webglcontextrestored", this.onRestored);
+    window.removeEventListener("deviceorientation", this.onOrientation);
+    this.renderer.dispose();
+  }
+
+  // ── internals ──────────────────────────────────────────────────────
+
+  private keyOf(s: HoloSettings): string {
+    return `${s.template}:${s.radius}:${s.thickness}`;
+  }
+
+  private wake(): void {
+    if (this.disposed || this.raf || !this.visible) return;
+    this.last = performance.now();
+    this.raf = requestAnimationFrame(this.tick);
+  }
+
+  private readonly resize = (): void => {
+    const rect = this.container.getBoundingClientRect();
+    this.width = Math.max(1, rect.width);
+    this.height = Math.max(1, rect.height);
+    const dpr = Math.min(
+      window.devicePixelRatio || 1,
+      MAX_DPR,
+      Math.sqrt(MAX_PIXELS / (this.width * this.height)),
+    );
+    this.dpr = Math.max(0.75, dpr * this.adaptive);
+    this.renderer.resize(this.width * this.dpr, this.height * this.dpr);
+    this.updateCamera();
+    if (this.camera === 3) this.camera = this.cameraTarget;
+    this.renderNow();
+    this.wake();
+  };
+
+  private updateCamera(): void {
+    this.cameraTarget = this.renderer.fitDistance(this.shape, this.width / this.height);
+  }
+
+  /** Where the pointer is relative to the card's rest box (−1…1, y up). */
+  private cardRelative(clientX: number, clientY: number): { x: number; y: number } {
+    const rect = this.container.getBoundingClientRect();
+    const px = clientX - rect.left - rect.width / 2;
+    const py = -(clientY - rect.top - rect.height / 2);
+    // World half-height at z = 0 → the card's half-size in CSS px.
+    const pxPerUnit = (4.33 * (rect.height / 2)) / this.camera;
+    return {
+      x: px / ((this.shape.width / 2) * pxPerUnit),
+      y: py / ((this.shape.height / 2) * pxPerUnit),
+    };
+  }
+
+  private readonly onMove = (e: PointerEvent): void => {
+    const p = this.cardRelative(e.clientX, e.clientY);
+    this.pointer.x = p.x;
+    this.pointer.y = p.y;
+    this.pointer.over = true;
+    this.pointer.lastMove = performance.now();
+    if (this.drag && e.pointerId === this.drag.id) {
+      const dx = e.clientX - this.drag.startX;
+      if (Math.abs(dx) > DRAG_SLOP) this.drag.moved = true;
+      if (this.drag.moved) {
+        const rect = this.container.getBoundingClientRect();
+        const pxPerUnit = (4.33 * (rect.height / 2)) / this.camera;
+        const cardPx = this.shape.width * pxPerUnit;
+        this.flipTarget = this.drag.startFlip + (dx / (cardPx * FLIP_DRAG)) * Math.PI;
+      }
+    }
+    this.wake();
+  };
+
+  private readonly onDown = (e: PointerEvent): void => {
+    this.askGyro();
+    const p = this.cardRelative(e.clientX, e.clientY);
+    if (Math.abs(p.x) > 1.06 || Math.abs(p.y) > 1.06) return;
+    this.drag = { id: e.pointerId, startX: e.clientX, startFlip: this.flipTarget, moved: false };
+    this.container.setPointerCapture?.(e.pointerId);
+    this.pop.v -= 0.9;
+    this.wake();
+  };
+
+  private readonly onUp = (e: PointerEvent): void => {
+    const d = this.drag;
+    if (!d || e.pointerId !== d.id) return;
+    this.drag = null;
+    this.container.releasePointerCapture?.(e.pointerId);
+    if (d.moved) {
+      // Land on the nearest side, carrying the throw.
+      const throwAhead = this.flipTarget + this.flip.v * 0.09;
+      this.flipTarget = Math.round(throwAhead / Math.PI) * Math.PI;
+    } else {
+      // A click kicks the card away from where it was pressed.
+      this.yaw.v += this.pointer.x * 3.2;
+      this.pitch.v -= this.pointer.y * 3.2;
+    }
+    this.wake();
+  };
+
+  private readonly onLeave = (): void => {
+    if (this.drag) return;
+    this.pointer.over = false;
+    this.pointer.lastMove = performance.now();
+    this.wake();
+  };
+
+  private askGyro(): void {
+    if (this.gyroAsked || this.reducedMotion || !this.settings.gyro) return;
+    this.gyroAsked = true;
+    const request = (
+      window.DeviceOrientationEvent as unknown as { requestPermission?: () => Promise<string> }
+    )?.requestPermission;
+    if (request) void request().catch(() => "denied");
+  }
+
+  private readonly onOrientation = (e: DeviceOrientationEvent): void => {
+    if (e.beta === null || e.gamma === null || !this.settings.gyro) return;
+    if (!this.gyro) this.gyro = { x: 0, y: 0, baseBeta: e.beta, baseGamma: e.gamma };
+    const base = this.gyro.baseBeta ?? e.beta;
+    this.gyroAim.x = Math.max(-1, Math.min(1, (e.gamma - this.gyro.baseGamma) / 24));
+    this.gyroAim.y = Math.max(-1, Math.min(1, -(e.beta - base) / 24));
+    this.gyro.x = this.gyroAim.x;
+    this.gyro.y = this.gyroAim.y;
+    this.wake();
+  };
+
+  private readonly onLost = (e: Event): void => {
+    e.preventDefault();
+    cancelAnimationFrame(this.raf);
+    this.raf = 0;
+  };
+
+  private readonly onRestored = (): void => {
+    this.renderer.setup();
+    this.wake();
+  };
+
+  /** Advance one spring by the fixed step. */
+  private integrate(s: Spring, target: number, omega: number, zeta: number): void {
+    const a = -2 * zeta * omega * s.v - omega * omega * (s.x - target);
+    s.v += a * STEP;
+    s.x += s.v * STEP;
+  }
+
+  private stepPhysics(dt: number): void {
+    const s = this.settings;
+    const maxTilt = (s.tilt * Math.PI) / 180;
+    const untouched = !this.pointer.over && !this.drag;
+    const quietFor = performance.now() - this.pointer.lastMove;
+
+    let aimX = 0;
+    let aimY = 0;
+    const live = !this.reducedMotion && !this.isStatic;
+    if (this.held) {
+      aimX = this.held.yaw / (maxTilt || 1);
+      aimY = this.held.pitch / (maxTilt || 1);
+    } else if (!untouched) {
+      aimX = Math.max(-1.25, Math.min(1.25, this.pointer.x));
+      aimY = Math.max(-1.25, Math.min(1.25, this.pointer.y));
+    } else if (this.gyro && s.gyro) {
+      aimX = this.gyroAim.x;
+      aimY = this.gyroAim.y;
+    } else if (live && s.sway > 0 && quietFor > 500) {
+      // Idle: a slow Lissajous, so the foil never sits dead.
+      this.idleClock += dt;
+      const t = this.idleClock;
+      const fade = Math.min(1, (quietFor - 500) / 1400);
+      aimX = Math.sin(t * 0.62) * 0.8 * s.sway * fade;
+      aimY = Math.sin(t * 0.94 + 1.1) * 0.7 * s.sway * fade;
+    }
+
+    // Light chases the aim a little behind the card, off the same input.
+    const aimEase = 1 - Math.exp(-dt * 9);
+    this.aim.x += (aimX - this.aim.x) * aimEase;
+    this.aim.y += (aimY - this.aim.y) * aimEase;
+
+    const bounce = live ? s.bounce : 0;
+    const zeta = 0.98 - bounce * 0.72;
+    const omega = 13 - bounce * 3;
+    const steps = Math.min(40, Math.round(dt / STEP));
+    const targetYaw = aimX * maxTilt;
+    const targetPitch = aimY * maxTilt;
+    const popTarget = this.pointer.over || this.drag ? 1.035 : 1;
+    const dragging = this.drag?.moved ?? false;
+    for (let i = 0; i < steps; i++) {
+      this.integrate(this.yaw, targetYaw, omega, zeta);
+      this.integrate(this.pitch, targetPitch, omega, zeta);
+      this.integrate(this.flip, this.flipTarget, dragging ? 22 : 8.5, dragging ? 0.9 : Math.max(0.5, zeta));
+      this.integrate(this.pop, popTarget, 16, 0.5 + (1 - bounce) * 0.4);
+    }
+
+    const speed = Math.hypot(this.yaw.v, this.pitch.v) + Math.abs(this.flip.v) * 0.4;
+    const moved = Math.min(1, speed * 0.5);
+    this.motion += (moved - this.motion) * (1 - Math.exp(-dt * (moved > this.motion ? 14 : 3)));
+
+    // Swap at the edge-on moment of a spin.
+    if (this.pending && this.flip.x >= this.pending.at) {
+      const p = this.pending;
+      this.pending = null;
+      this.printNow(p.sheets, p.shape, p.template, 0);
+    }
+  }
+
+  private stepLook(now: number, dt: number): void {
+    const target = knobsOf(this.settings);
+    const colors = colorsOf(this.settings);
+    if (this.fade) {
+      const t = Math.min(1, (now - this.fade.start) / this.fade.dur);
+      const k = easeInOut(t);
+      for (const key of Object.keys(target) as (keyof LookKnobs)[]) {
+        this.knobs[key] = this.fade.knobs[key] + (target[key] - this.fade.knobs[key]) * k;
+      }
+      this.colors = {
+        foilTint: lerpColor(this.fade.colors.foilTint, colors.foilTint, k),
+        light: lerpColor(this.fade.colors.light, colors.light, k),
+        edge: lerpColor(this.fade.colors.edge, colors.edge, k),
+        background: lerpColor(this.fade.colors.background, colors.background, k),
+        glow: lerpColor(this.fade.colors.glow, colors.glow, k),
+      };
+      if (t >= 1) this.fade = null;
+    } else {
+      const e = 1 - Math.exp(-dt * 16);
+      for (const key of Object.keys(target) as (keyof LookKnobs)[]) {
+        this.knobs[key] += (target[key] - this.knobs[key]) * e;
+      }
+      this.colors = {
+        foilTint: lerpColor(this.colors.foilTint, colors.foilTint, e),
+        light: lerpColor(this.colors.light, colors.light, e),
+        edge: lerpColor(this.colors.edge, colors.edge, e),
+        background: lerpColor(this.colors.background, colors.background, e),
+        glow: lerpColor(this.colors.glow, colors.glow, e),
+      };
+    }
+    if (this.foilMix < 1) {
+      const t = Math.min(1, (now - this.foilFadeFrom) / 700);
+      this.foilMix = easeInOut(t);
+      if (t >= 1) {
+        this.foilMix = 1;
+        this.foilA = this.foilB;
+      }
+    }
+    if (this.sheetFade) {
+      const t = Math.min(1, (now - this.sheetFade.start) / this.sheetFade.dur);
+      this.sheetMix = t;
+      if (t >= 1) this.sheetFade = null;
+    }
+    this.camera += (this.cameraTarget - this.camera) * (1 - Math.exp(-dt * 6));
+  }
+
+  private frameState(transparent: boolean): FrameState {
+    // Tilt toward the pointer: +yaw turns the face to +x, −pitch turns it up.
+    const yaw = this.yaw.x + this.flip.x;
+    const pitch = -this.pitch.x;
+    // The key's reflection lands under the aim for the current tilt: the
+    // reflected ray at card point c leaves toward 2·n + c/D (the plane z = 1).
+    const nx = Math.tan(this.yaw.x);
+    const ny = Math.tan(this.pitch.x);
+    const dist = Math.max(0.5, this.camera);
+    const glareX = this.aim.x * (this.shape.width / 2);
+    const glareY = this.aim.y * (this.shape.height / 2);
+    const keyX = 2 * nx + glareX * (1 / dist + 2 * CARD_BOW);
+    const keyY = 2 * ny + glareY * (1 / dist + 2 * CARD_BOW);
+
+    // A slight drift, not a rainbow: gold must stay gold.
+    const faceAngle = (this.yaw.x + this.pitch.x * 0.7) * 0.8;
+    const glow = rotateHue(this.colors.glow, faceAngle * Math.min(1, this.knobs.chroma));
+    const colors: LookColors = { ...this.colors, glow };
+    return {
+      yaw,
+      pitch,
+      roll: 0,
+      scale: this.pop.x,
+      keyX,
+      keyY,
+      motion: this.motion,
+      foilA: this.foilA,
+      foilB: this.foilB,
+      foilMix: this.foilMix,
+      sheetMix: this.sheetMix,
+      knobs: this.knobs,
+      colors,
+      transparent,
+    };
+  }
+
+  /** Lower the resolution if the machine can't hold the frame rate. */
+  private watchFrameRate(dt: number): void {
+    if (this.adaptive <= 0.5) return;
+    this.frameTimes += dt;
+    this.frameCount++;
+    if (this.frameCount < 45) return;
+    const mean = this.frameTimes / this.frameCount;
+    this.frameTimes = 0;
+    this.frameCount = 0;
+    if (mean > 1 / 34) {
+      this.adaptive = Math.max(0.5, this.adaptive * 0.8);
+      this.resize();
+    }
+  }
+
+  private settled(): boolean {
+    const quiet =
+      Math.abs(this.yaw.v) < 0.002 &&
+      Math.abs(this.pitch.v) < 0.002 &&
+      Math.abs(this.flip.v) < 0.002 &&
+      Math.abs(this.flip.x - this.flipTarget) < 0.0005 &&
+      Math.abs(this.pop.v) < 0.002 &&
+      this.motion < 0.002;
+    const faded = !this.fade && this.foilMix >= 1 && !this.sheetFade && !this.pending;
+    const swayless = this.reducedMotion || this.isStatic || this.settings.sway <= 0;
+    return quiet && faded && swayless && Math.abs(this.camera - this.cameraTarget) < 0.001;
+  }
+
+  private readonly tick = (now: number): void => {
+    this.raf = 0;
+    if (this.disposed || !this.visible || this.renderer.contextLost) return;
+    const dt = Math.min(0.05, Math.max(0.001, (now - this.last) / 1000));
+    this.last = now;
+    this.stepPhysics(dt);
+    this.stepLook(now, dt);
+    // False while the programs compile in the background, or while the GPU
+    // is still on the frame before last: keep polling. The governor reads the
+    // time between frames actually drawn, so a slow GPU lowers the resolution.
+    const drawn = this.renderer.drawPaced(this.frameState(false), this.camera);
+    if (drawn) {
+      this.watchFrameRate(this.lastDrawn ? Math.min(0.25, (now - this.lastDrawn) / 1000) : dt);
+      this.lastDrawn = now;
+    }
+    if (!drawn || !this.settled()) this.raf = requestAnimationFrame(this.tick);
+  };
+}
+
+```
+
+## src/lib/holo-card/compose.ts — verbatim (the card layouts)
+```ts
+/**
+ * Holo Card — the print shop: lays the art and the type out on the card and
+ * returns the sheets the shader reads.
+ *
+ * Each side is two opaque canvases:
+ *   - `albedo` — the print (sRGB);
+ *   - `maps` — R: bare foil (frame, stamped type, transparent pixels);
+ *              G: height (the embossing);
+ *              B: foil coming through the art.
+ *
+ * They are drawn as separate greyscale layers, then merged channel by channel
+ * with blend modes (no pixel readback, so it stays fast enough for typing).
+ */
+
+import type { HoloSettings, HoloTemplate, HoloText } from "@/data/holo-card-presets";
+import { ART_PAINTERS, type ArtTarget } from "./art";
+
+export interface SheetSide {
+  albedo: HTMLCanvasElement;
+  maps: HTMLCanvasElement;
+}
+
+export interface CardSheets {
+  front: SheetSide;
+  back: SheetSide;
+}
+
+export interface ComposeInput {
+  settings: HoloSettings;
+  text: HoloText;
+  /** The user's image: its alpha channel becomes bare foil. */
+  upload: CanvasImageSource | null;
+  /** Long edge of the print, px. */
+  longEdge?: number;
+  /** Skip the back (a thumbnail never turns over). */
+  frontOnly?: boolean;
+}
+
+type Ctx = CanvasRenderingContext2D;
+
+const DEFAULT_LONG_EDGE = 1400;
+
+const FONT_FALLBACK = '"Helvetica Neue", Arial, sans-serif';
+const MONO = 'ui-monospace, "SF Mono", Menlo, Consolas, monospace';
+
+/** The site's display face (General Sans), when the page has it. */
+const displayFamily = (): string => {
+  if (typeof document === "undefined") return FONT_FALLBACK;
+  const v = getComputedStyle(document.body).getPropertyValue("--font-general").trim();
+  return v ? `${v}, ${FONT_FALLBACK}` : FONT_FALLBACK;
+};
+
+/** Wait for the weights the layouts use (canvas text won't trigger a load). */
+export const prepareFonts = async (): Promise<void> => {
+  if (typeof document === "undefined" || !document.fonts) return;
+  const family = displayFamily();
+  await Promise.all(
+    [400, 500, 600, 700].map((w) => document.fonts.load(`${w} 40px ${family}`).catch(() => [])),
+  );
+};
+
+// ── Canvas pool ───────────────────────────────────────────────────────
+
+const pool = new Map<string, HTMLCanvasElement>();
+const canvasOf = (key: string, w: number, h: number): HTMLCanvasElement => {
+  const id = `${key}:${w}x${h}`;
+  let c = pool.get(id);
+  if (!c) {
+    c = document.createElement("canvas");
+    c.width = w;
+    c.height = h;
+    pool.set(id, c);
+  }
+  return c;
+};
+const ctxOf = (c: HTMLCanvasElement): Ctx => {
+  const ctx = c.getContext("2d", { alpha: false });
+  if (!ctx) throw new Error("Couldn't create a drawing surface.");
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = "source-over";
+  return ctx;
+};
+
+// ── Layers ────────────────────────────────────────────────────────────
+
+/** Everything one side draws into, in step. */
+class Layers {
+  readonly w: number;
+  readonly h: number;
+  /** 1 unit = 1% of the width. */
+  readonly u: number;
+  readonly color: Ctx;
+  readonly bare: Ctx;
+  readonly height: Ctx;
+  readonly through: Ctx;
+  readonly settings: HoloSettings;
+  readonly family: string;
+
+  constructor(side: string, w: number, h: number, settings: HoloSettings) {
+    this.w = w;
+    this.h = h;
+    this.u = w / 100;
+    this.settings = settings;
+    this.family = displayFamily();
+    const layer = (n: string) => {
+      const ctx = ctxOf(canvasOf(`${side}-${n}`, w, h));
+      ctx.fillStyle = "#000";
+      ctx.fillRect(0, 0, w, h);
+      return ctx;
+    };
+    this.color = layer("color");
+    this.bare = layer("bare");
+    this.height = layer("height");
+    this.through = layer("through");
+    this.color.fillStyle = settings.stock;
+    this.color.fillRect(0, 0, w, h);
+  }
+
+  get all(): readonly Ctx[] {
+    return [this.color, this.bare, this.height, this.through];
+  }
+
+  /** Text with a finish: printed, foil-stamped or blind-embossed. */
+  text(
+    str: string,
+    x: number,
+    y: number,
+    o: {
+      size: number;
+      weight?: number;
+      align?: CanvasTextAlign;
+      baseline?: CanvasTextBaseline;
+      tracking?: number;
+      mono?: boolean;
+      finish?: HoloSettings["finish"];
+      color?: string;
+      alpha?: number;
+      maxWidth?: number;
+      rotate?: number;
+    },
+  ): void {
+    if (!str) return;
+    const family = o.mono ? MONO : this.family;
+    let size = o.size;
+    const finish = o.finish ?? this.settings.finish;
+    const set = (ctx: Ctx) => {
+      ctx.font = `${o.weight ?? 600} ${size}px ${family}`;
+      ctx.textAlign = o.align ?? "left";
+      ctx.textBaseline = o.baseline ?? "alphabetic";
+      if ("letterSpacing" in ctx) {
+        (ctx as Ctx & { letterSpacing: string }).letterSpacing = `${(o.tracking ?? 0) * size}px`;
+      }
+    };
+    set(this.color);
+    if (o.maxWidth) {
+      const width = this.color.measureText(str).width;
+      if (width > o.maxWidth) size = (size * o.maxWidth) / width;
+    }
+    const color = o.color ?? this.settings.ink;
+    const draw = (ctx: Ctx, fill: string, alpha = 1) => {
+      ctx.save();
+      set(ctx);
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = fill;
+      if (o.rotate) {
+        ctx.translate(x, y);
+        ctx.rotate(o.rotate);
+        ctx.fillText(str, 0, 0);
+      } else {
+        ctx.fillText(str, x, y);
+      }
+      ctx.restore();
+    };
+    if (finish === "foil") {
+      draw(this.color, color, o.alpha ?? 1);
+      draw(this.bare, "#fff", o.alpha ?? 1);
+      draw(this.through, "#000");
+      draw(this.height, "#bbb");
+    } else if (finish === "emboss") {
+      // Blind embossed: raised and caught by the light; the ink stays faint.
+      draw(this.color, color, (o.alpha ?? 1) * 0.92);
+      draw(this.through, "#000");
+      draw(this.height, "#fff");
+    } else {
+      draw(this.color, color, o.alpha ?? 1);
+      draw(this.through, "#000");
+      draw(this.bare, "#000");
+      draw(this.height, "#333");
+    }
+  }
+
+  /** A rounded path, stroked in foil and raised. */
+  hairline(x: number, y: number, w: number, h: number, r: number, lw: number, alpha = 1): void {
+    const path = new Path2D();
+    path.roundRect(x, y, w, h, r);
+    this.color.strokeStyle = this.settings.ink;
+    this.color.globalAlpha = alpha;
+    this.color.lineWidth = lw;
+    this.color.stroke(path);
+    this.color.globalAlpha = 1;
+    this.bare.strokeStyle = "#fff";
+    this.bare.lineWidth = lw;
+    this.bare.stroke(path);
+    this.height.strokeStyle = "#999";
+    this.height.lineWidth = lw * 1.4;
+    this.height.stroke(path);
+  }
+}
+
+const hexRgb = (hex: string): [number, number, number] => [
+  parseInt(hex.slice(1, 3), 16),
+  parseInt(hex.slice(3, 5), 16),
+  parseInt(hex.slice(5, 7), 16),
+];
+const rgba = (hex: string, a: number): string => {
+  const [r, g, b] = hexRgb(hex);
+  return `rgba(${r},${g},${b},${a})`;
+};
+
+// ── Art ───────────────────────────────────────────────────────────────
+
+interface Box {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** A corner radius, if the art sits in a window. */
+  r?: number;
+}
+
+const clipTo = (ctx: Ctx, box: Box) => {
+  ctx.beginPath();
+  ctx.roundRect(box.x, box.y, box.w, box.h, box.r ?? 0);
+  ctx.clip();
+};
+
+const paintArt = (l: Layers, input: ComposeInput, box: Box) => {
+  const { settings: s, text, upload } = input;
+  // Crop: the art is painted bigger than the box and panned inside it.
+  const zoom = s.artZoom;
+  const wide = box.w * zoom;
+  const tall = box.h * zoom;
+  const px = box.x + (box.w - wide) * (0.5 + s.artX * 0.5);
+  const py = box.y + (box.h - tall) * (0.5 + s.artY * 0.5);
+
+  for (const ctx of [l.color, l.bare, l.height, l.through]) {
+    ctx.save();
+    clipTo(ctx, box);
+  }
+
+  if (upload) {
+    const size = imageSize(upload);
+    const k = Math.max(wide / size.w, tall / size.h);
+    const dw = size.w * k;
+    const dh = size.h * k;
+    const dx = px + (wide - dw) / 2;
+    const dy = py + (tall - dh) / 2;
+    // Transparent pixels are bare foil on the stock. Opaque ones print.
+    l.bare.fillStyle = "#fff";
+    l.bare.fillRect(box.x, box.y, box.w, box.h);
+    // The mask canvases have no alpha, so "cut" with the image's silhouette.
+    const silhouette = silhouetteOf(upload, Math.round(dw), Math.round(dh));
+    l.bare.globalCompositeOperation = "multiply";
+    l.bare.drawImage(silhouette.inverse, dx, dy, dw, dh);
+    l.bare.globalCompositeOperation = "source-over";
+    // Everything outside the image's rectangle stays bare foil (above).
+    l.color.drawImage(upload, dx, dy, dw, dh);
+    // Foil through the print follows its light parts.
+    l.through.drawImage(silhouette.luma, dx, dy, dw, dh);
+  } else {
+    const paint = ART_PAINTERS[s.art] ?? ART_PAINTERS.none;
+    const target: ArtTarget = {
+      color: l.color,
+      foil: l.through,
+      x: px,
+      y: py,
+      w: wide,
+      h: tall,
+      letter: ((text.title || text.eyebrow || "A").trim()[0] ?? "A").toUpperCase(),
+      fontFamily: l.family,
+    };
+    if (s.art !== "none") {
+      paint(target);
+    } else {
+      // Bare foil: no print at all, the stock's colour tints it.
+      l.bare.fillStyle = "#fff";
+      l.bare.fillRect(box.x, box.y, box.w, box.h);
+    }
+  }
+
+  for (const ctx of [l.color, l.bare, l.height, l.through]) ctx.restore();
+};
+
+const imageSize = (img: CanvasImageSource): { w: number; h: number } => {
+  if (img instanceof HTMLImageElement) return { w: img.naturalWidth, h: img.naturalHeight };
+  if (img instanceof HTMLVideoElement) return { w: img.videoWidth, h: img.videoHeight };
+  const sized = img as { width: number | SVGAnimatedLength; height: number | SVGAnimatedLength };
+  return { w: Number(sized.width) || 1, h: Number(sized.height) || 1 };
+};
+
+/** Two greyscale copies of the upload: its inverted alpha and its luminance. */
+const silhouetteOf = (
+  img: CanvasImageSource,
+  w: number,
+  h: number,
+): { inverse: HTMLCanvasElement; luma: HTMLCanvasElement } => {
+  const cw = Math.max(2, Math.min(w, 1400));
+  const ch = Math.max(2, Math.min(h, 1400));
+  const scratch = document.createElement("canvas");
+  scratch.width = cw;
+  scratch.height = ch;
+  const sc = scratch.getContext("2d");
+  const inverse = canvasOf("upload-inverse", cw, ch);
+  const luma = canvasOf("upload-luma", cw, ch);
+  const ic = ctxOf(inverse);
+  const lc = ctxOf(luma);
+  if (!sc) return { inverse, luma };
+  // Inverted alpha: white where transparent, black where the image has ink.
+  sc.drawImage(img, 0, 0, cw, ch);
+  sc.globalCompositeOperation = "source-in";
+  sc.fillStyle = "#000";
+  sc.fillRect(0, 0, cw, ch);
+  ic.fillStyle = "#fff";
+  ic.fillRect(0, 0, cw, ch);
+  ic.drawImage(scratch, 0, 0);
+  // Luminance on black, a touch lifted: dark ink keeps a little shimmer.
+  lc.fillStyle = "#000";
+  lc.fillRect(0, 0, cw, ch);
+  lc.drawImage(img, 0, 0, cw, ch);
+  lc.globalCompositeOperation = "saturation";
+  lc.fillStyle = "#000";
+  lc.fillRect(0, 0, cw, ch);
+  lc.globalCompositeOperation = "lighter";
+  lc.fillStyle = "#262626";
+  lc.fillRect(0, 0, cw, ch);
+  return { inverse, luma };
+};
+
+/** Fade the print and its foil into the stock with a gradient scrim. */
+const scrim = (
+  l: Layers,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  strength: number,
+  box: Box = { x: 0, y: 0, w: l.w, h: l.h },
+) => {
+  const make = (ctx: Ctx, col: (a: number) => string) => {
+    const g = ctx.createLinearGradient(x0, y0, x1, y1);
+    g.addColorStop(0, col(0));
+    g.addColorStop(0.5, col(strength * 0.62));
+    g.addColorStop(1, col(strength));
+    return g;
+  };
+  l.color.fillStyle = make(l.color, (a) => rgba(l.settings.stock, a));
+  l.color.fillRect(box.x, box.y, box.w, box.h);
+  l.through.fillStyle = make(l.through, (a) => `rgba(0,0,0,${a})`);
+  l.through.fillRect(box.x, box.y, box.w, box.h);
+  l.bare.fillStyle = make(l.bare, (a) => `rgba(0,0,0,${a})`);
+  l.bare.fillRect(box.x, box.y, box.w, box.h);
+};
+
+/** Wrap to lines that fit `width`. */
+const wrap = (ctx: Ctx, str: string, width: number): string[] => {
+  const lines: string[] = [];
+  for (const para of str.split("\n")) {
+    let line = "";
+    for (const word of para.split(/\s+/)) {
+      const next = line ? `${line} ${word}` : word;
+      if (ctx.measureText(next).width > width && line) {
+        lines.push(line);
+        line = word;
+      } else {
+        line = next;
+      }
+    }
+    if (line) lines.push(line);
+  }
+  return lines;
+};
+
+// ── Small furniture ───────────────────────────────────────────────────
+
+/** A contact chip: foil, with its pads raised. */
+const chip = (l: Layers, x: number, y: number, w: number, h: number) => {
+  const r = h * 0.16;
+  const path = new Path2D();
+  path.roundRect(x, y, w, h, r);
+  l.color.fillStyle = "#e4c98e";
+  l.color.fill(path);
+  l.bare.fillStyle = "#fff";
+  l.bare.fill(path);
+  l.through.fillStyle = "#000";
+  l.through.fill(path);
+  l.height.fillStyle = "#777";
+  l.height.fill(path);
+  const lw = Math.max(1, h * 0.03);
+  const lines = new Path2D();
+  lines.moveTo(x, y + h * 0.34);
+  lines.lineTo(x + w * 0.3, y + h * 0.34);
+  lines.moveTo(x, y + h * 0.66);
+  lines.lineTo(x + w * 0.3, y + h * 0.66);
+  lines.moveTo(x + w, y + h * 0.34);
+  lines.lineTo(x + w * 0.7, y + h * 0.34);
+  lines.moveTo(x + w, y + h * 0.66);
+  lines.lineTo(x + w * 0.7, y + h * 0.66);
+  lines.moveTo(x + w * 0.5, y);
+  lines.lineTo(x + w * 0.5, y + h * 0.26);
+  lines.moveTo(x + w * 0.5, y + h);
+  lines.lineTo(x + w * 0.5, y + h * 0.74);
+  lines.roundRect(x + w * 0.3, y + h * 0.26, w * 0.4, h * 0.48, h * 0.1);
+  l.color.strokeStyle = "rgba(60,40,10,0.65)";
+  l.color.lineWidth = lw;
+  l.color.stroke(lines);
+  l.height.strokeStyle = "#222";
+  l.height.lineWidth = lw * 1.6;
+  l.height.stroke(lines);
+};
+
+/** The hologram patch: a small full-foil rosette with raised lines. */
+const patch = (l: Layers, x: number, y: number, w: number, h: number) => {
+  const path = new Path2D();
+  path.roundRect(x, y, w, h, h * 0.14);
+  l.color.fillStyle = "#e9edf4";
+  l.color.fill(path);
+  l.bare.fillStyle = "#fff";
+  l.bare.fill(path);
+  l.through.fillStyle = "#000";
+  l.through.fill(path);
+  l.height.save();
+  l.height.clip(path);
+  l.height.strokeStyle = "#aaa";
+  l.height.lineWidth = Math.max(1, h * 0.012);
+  const cx = x + w / 2;
+  const cy = y + h / 2;
+  for (let i = 0; i < 36; i++) {
+    const a = (i / 36) * Math.PI;
+    l.height.beginPath();
+    l.height.ellipse(cx, cy, w * 0.62, h * 0.22, a, 0, Math.PI * 2);
+    l.height.stroke();
+  }
+  l.height.restore();
+};
+
+/** A barcode in foil. */
+const barcode = (l: Layers, x: number, y: number, w: number, h: number, seedText: string, vertical = false) => {
+  let seed = 7;
+  for (let i = 0; i < seedText.length; i++) seed = (seed * 31 + seedText.charCodeAt(i)) | 0;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) | 0;
+    return ((seed >>> 8) & 0xffff) / 0xffff;
+  };
+  const length = vertical ? h : w;
+  let at = 0;
+  while (at < length) {
+    const bar = length * (0.006 + rand() * 0.02);
+    const gap = length * (0.006 + rand() * 0.014);
+    const r = vertical
+      ? { x, y: y + at, w, h: Math.min(bar, length - at) }
+      : { x: x + at, y, w: Math.min(bar, length - at), h };
+    l.color.fillStyle = l.settings.ink;
+    l.color.fillRect(r.x, r.y, r.w, r.h);
+    l.bare.fillStyle = "#fff";
+    l.bare.fillRect(r.x, r.y, r.w, r.h);
+    l.through.fillStyle = "#000";
+    l.through.fillRect(r.x, r.y, r.w, r.h);
+    at += bar + gap;
+  }
+};
+
+// ── Templates ─────────────────────────────────────────────────────────
+
+const panel = (l: Layers, box: Box, foil: number) => {
+  const path = new Path2D();
+  path.roundRect(box.x, box.y, box.w, box.h, box.r ?? 0);
+  l.color.fillStyle = l.settings.stock;
+  l.color.fill(path);
+  l.bare.fillStyle = `rgb(${foil * 255},${foil * 255},${foil * 255})`;
+  l.bare.fill(path);
+  l.through.fillStyle = "#000";
+  l.through.fill(path);
+};
+
+const trading = (l: Layers, input: ComposeInput) => {
+  const { text } = input;
+  const { w, h, u } = l;
+  // A foil frame, an inner panel on top of it.
+  l.color.fillStyle = l.settings.ink;
+  l.color.fillRect(0, 0, w, h);
+  l.bare.fillStyle = "#fff";
+  l.bare.fillRect(0, 0, w, h);
+  const m = 3.4 * u;
+  panel(l, { x: m, y: m, w: w - m * 2, h: h - m * 2, r: 3.2 * u }, 0.035);
+
+  l.text(text.title, 7.5 * u, 14.2 * u, { size: 7.8 * u, weight: 600, maxWidth: 62 * u, tracking: -0.01 });
+  l.text(text.number, w - 7.5 * u, 13.8 * u, {
+    size: 2.9 * u,
+    weight: 500,
+    align: "right",
+    mono: true,
+    finish: "ink",
+    alpha: 0.75,
+  });
+
+  const art: Box = { x: 7.5 * u, y: 18 * u, w: 85 * u, h: 76 * u, r: 2 * u };
+  paintArt(l, input, art);
+  l.hairline(art.x, art.y, art.w, art.h, art.r ?? 0, 0.32 * u);
+
+  l.text(text.eyebrow.toUpperCase(), 7.5 * u, 101 * u, {
+    size: 2.5 * u,
+    weight: 600,
+    tracking: 0.14,
+    maxWidth: 85 * u,
+  });
+  l.color.font = `400 ${3.6 * u}px ${l.family}`;
+  const lines = wrap(l.color, text.subtitle.replace(/\n/g, " "), 85 * u).slice(0, 4);
+  lines.forEach((line, i) => {
+    l.text(line, 7.5 * u, (107.2 + i * 5.2) * u, {
+      size: 3.6 * u,
+      weight: 400,
+      finish: "ink",
+      alpha: 0.82,
+    });
+  });
+  // Foot rule and a small star mark.
+  const y = 129.4 * u;
+  l.color.fillStyle = rgba(l.settings.ink, 0.35);
+  l.color.fillRect(7.5 * u, y, 85 * u, 0.22 * u);
+  l.bare.fillStyle = "#fff";
+  l.bare.fillRect(7.5 * u, y, 85 * u, 0.22 * u);
+  l.text(`${text.number}`, 7.5 * u, 133.6 * u, {
+    size: 2 * u,
+    mono: true,
+    weight: 500,
+    finish: "ink",
+    alpha: 0.6,
+  });
+  l.text("HOLO", w - 7.5 * u, 133.6 * u, {
+    size: 2.1 * u,
+    weight: 700,
+    align: "right",
+    tracking: 0.2,
+    finish: "foil",
+  });
+};
+
+const fullart = (l: Layers, input: ComposeInput) => {
+  const { text } = input;
+  const { w, h, u } = l;
+  paintArt(l, input, { x: 0, y: 0, w, h });
+  scrim(l, 0, h * 0.5, 0, h, 0.9);
+  scrim(l, 0, h * 0.18, 0, 0, 0.5);
+  const m = 3 * u;
+  l.hairline(m, m, w - m * 2, h - m * 2, 3.4 * u, 0.3 * u);
+
+  l.text(text.eyebrow.toUpperCase(), 8 * u, 10.8 * u, { size: 2.7 * u, weight: 600, tracking: 0.14, maxWidth: 60 * u });
+  l.text(text.number, w - 8 * u, 10.8 * u, { size: 2.7 * u, mono: true, weight: 500, align: "right", finish: "ink", alpha: 0.85 });
+  l.color.font = `400 ${3.6 * u}px ${l.family}`;
+  const lines = wrap(l.color, text.subtitle.replace(/\n/g, " "), 82 * u).slice(0, 2);
+  const bottom = h - 8.4 * u;
+  lines.forEach((line, i) => {
+    l.text(line, 8 * u, bottom - (lines.length - 1 - i) * 5 * u, {
+      size: 3.6 * u,
+      weight: 400,
+      finish: "ink",
+      alpha: 0.86,
+    });
+  });
+  l.text(text.title, 8 * u, bottom - lines.length * 5 * u - 1.4 * u, {
+    size: 12 * u,
+    weight: 600,
+    maxWidth: 84 * u,
+    tracking: -0.015,
+  });
+};
+
+const membership = (l: Layers, input: ComposeInput) => {
+  const { text } = input;
+  const { w, h, u } = l;
+  paintArt(l, input, { x: 0, y: 0, w, h });
+  scrim(l, w * 0.55, 0, 0, 0, 0.72);
+  scrim(l, 0, h * 0.3, 0, h, 0.92);
+
+  l.text(text.eyebrow.toUpperCase(), 6.5 * u, 9.4 * u, { size: 3.1 * u, weight: 600, tracking: 0.18, maxWidth: 60 * u });
+  chip(l, 6.5 * u, 17 * u, 11.2 * u, 8.6 * u);
+
+  // The number is raised, bank-card style — whatever the finish.
+  l.text(text.number, 6.5 * u, 39 * u, {
+    size: 5.6 * u,
+    mono: true,
+    weight: 500,
+    tracking: 0.04,
+    maxWidth: 87 * u,
+    finish: "emboss",
+  });
+  l.text(text.title.toUpperCase(), 6.5 * u, 54.8 * u, { size: 3.3 * u, weight: 600, tracking: 0.12, maxWidth: 58 * u });
+  l.text(text.subtitle.split("\n")[0], 6.5 * u, 48.2 * u, { size: 2.4 * u, weight: 500, finish: "ink", alpha: 0.72, maxWidth: 58 * u });
+
+  patch(l, w - 18.5 * u, h - 14 * u, 12 * u, 8.4 * u);
+};
+
+const pricing = (l: Layers, input: ComposeInput) => {
+  const { text } = input;
+  const { w, h, u } = l;
+  paintArt(l, input, { x: 0, y: 0, w, h: h * 0.62 });
+  scrim(l, 0, h * 0.18, 0, h * 0.62, 1, { x: 0, y: 0, w, h: h * 0.62 + 1 });
+  const m = 3 * u;
+  l.hairline(m, m, w - m * 2, h - m * 2, 3.4 * u, 0.3 * u);
+
+  // The tier in a stamped pill.
+  l.text(text.eyebrow.toUpperCase(), 9 * u, 12 * u, { size: 3 * u, weight: 700, tracking: 0.2, maxWidth: 50 * u });
+  l.text(text.number, w - 9 * u, 12 * u, { size: 2.6 * u, weight: 500, align: "right", finish: "ink", alpha: 0.8, maxWidth: 34 * u });
+
+  l.text(text.title, 9 * u, 76 * u, { size: 25 * u, weight: 600, tracking: -0.03, maxWidth: 82 * u });
+  const lines = text.subtitle.split("\n").filter(Boolean).slice(0, 5);
+  lines.forEach((line, i) => {
+    const y = (88 + (i ? 3.4 : 0) + i * 7.8) * u;
+    if (i === 0) {
+      l.text(line, 9 * u, y, { size: 3.6 * u, weight: 500, finish: "ink", alpha: 0.72, maxWidth: 82 * u });
+      return;
+    }
+    // A stamped tick, then the line.
+    const tick = new Path2D();
+    const s = 1.3 * u;
+    tick.moveTo(9 * u, y - s * 0.7);
+    tick.lineTo(9 * u + s * 0.8, y);
+    tick.lineTo(9 * u + s * 2.2, y - s * 1.7);
+    l.color.strokeStyle = l.settings.ink;
+    l.color.lineWidth = 0.42 * u;
+    l.color.lineCap = "round";
+    l.color.stroke(tick);
+    l.bare.strokeStyle = "#fff";
+    l.bare.lineWidth = 0.42 * u;
+    l.bare.lineCap = "round";
+    l.bare.stroke(tick);
+    l.text(line, 14 * u, y, { size: 4 * u, weight: 500, finish: "ink", alpha: 0.95, maxWidth: 76 * u });
+  });
+};
+
+const ticket = (l: Layers, input: ComposeInput) => {
+  const { text } = input;
+  const { w, h, u } = l;
+  // Main part: art. Stub: stock with a foil hairline.
+  const stubX = 74 * u;
+  paintArt(l, input, { x: 0, y: 0, w: stubX, h });
+  scrim(l, 0, h * 0.2, 0, h, 0.88, { x: 0, y: 0, w: stubX, h });
+  panel(l, { x: stubX, y: 0, w: w - stubX, h }, 0.1);
+
+  // Perforation: dark dots in the print, dents in the height.
+  const dots = 15;
+  for (let i = 0; i <= dots; i++) {
+    const y = (i / dots) * h;
+    const r = 0.42 * u;
+    for (const ctx of [l.color, l.bare, l.through, l.height]) {
+      ctx.fillStyle = "#000";
+      ctx.beginPath();
+      ctx.arc(stubX, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  l.text(text.eyebrow, 5.5 * u, 8.6 * u, { size: 2.6 * u, weight: 500, tracking: 0.04, finish: "ink", alpha: 0.9, maxWidth: 62 * u });
+  l.text(text.title, 5.5 * u, 33.2 * u, { size: 9.6 * u, weight: 600, tracking: -0.02, maxWidth: 64 * u });
+  l.text(text.subtitle.split("\n")[0], 5.5 * u, 38.6 * u, { size: 2.7 * u, weight: 500, finish: "ink", alpha: 0.85, maxWidth: 64 * u });
+
+  l.text(text.number, 80 * u, h - 4 * u, {
+    size: 3.6 * u,
+    weight: 600,
+    mono: true,
+    rotate: -Math.PI / 2,
+    maxWidth: 35 * u,
+  });
+  barcode(l, 85.5 * u, 4 * u, 9 * u, h - 8 * u, text.number || "holo", true);
+};
+
+const badge = (l: Layers, input: ComposeInput) => {
+  const { text } = input;
+  const { w, u } = l;
+  // A foil header band carrying the slot.
+  const band = 22 * u;
+  l.color.fillStyle = l.settings.ink;
+  l.color.fillRect(0, 0, w, band);
+  l.bare.fillStyle = "#fff";
+  l.bare.fillRect(0, 0, w, band);
+  l.height.fillStyle = "#222";
+  l.height.fillRect(0, band - 0.2 * u, w, 0.4 * u);
+
+  l.text(text.eyebrow.toUpperCase(), w / 2, band - 4.4 * u, {
+    size: 3.4 * u,
+    weight: 700,
+    align: "center",
+    tracking: 0.24,
+    finish: "ink",
+    color: l.settings.stock,
+    maxWidth: 84 * u,
+  });
+
+  const art: Box = { x: 12 * u, y: 28 * u, w: 76 * u, h: 62 * u, r: 3 * u };
+  paintArt(l, input, art);
+  l.hairline(art.x, art.y, art.w, art.h, art.r ?? 0, 0.34 * u);
+
+  l.text(text.title, w / 2, 103 * u, { size: 9.6 * u, weight: 600, align: "center", tracking: -0.01, maxWidth: 86 * u });
+  l.text(text.subtitle.split("\n")[0], w / 2, 110 * u, {
+    size: 4 * u,
+    weight: 500,
+    align: "center",
+    finish: "ink",
+    alpha: 0.82,
+    maxWidth: 86 * u,
+  });
+
+  barcode(l, 12 * u, 117 * u, 52 * u, 13 * u, text.number || "holo");
+  l.text(text.number, w - 12 * u, 130 * u, { size: 2.8 * u, mono: true, weight: 500, align: "right", finish: "ink", alpha: 0.75, maxWidth: 22 * u });
+};
+
+const TEMPLATE: Record<HoloTemplate, (l: Layers, input: ComposeInput) => void> = {
+  trading,
+  fullart,
+  membership,
+  pricing,
+  ticket,
+  badge,
+};
+
+/** The back: a rosette pressed into full foil, and the card's name small. */
+const backSide = (l: Layers, input: ComposeInput) => {
+  const { text } = input;
+  const { w, h, u } = l;
+  const unitBox = Math.min(w, h);
+  l.bare.fillStyle = "#cfcfcf";
+  l.bare.fillRect(0, 0, w, h);
+  const cx = w / 2;
+  const cy = h / 2;
+  // Pressed rosette.
+  const R = unitBox * 0.42;
+  const curves = 54;
+  l.height.strokeStyle = "#999";
+  l.height.lineWidth = Math.max(1, unitBox * 0.0016);
+  l.color.strokeStyle = rgba(l.settings.ink, 0.26);
+  l.color.lineWidth = Math.max(1, unitBox * 0.0012);
+  for (let i = 0; i < curves; i++) {
+    const rot = (i / curves) * Math.PI * 2;
+    for (const ctx of [l.height, l.color]) {
+      ctx.beginPath();
+      for (let k = 0; k <= 120; k++) {
+        const t = (k / 120) * Math.PI * 2;
+        const r = R * (0.6 + 0.4 * Math.sin(5 * t));
+        const x = cx + Math.cos(t + rot) * r;
+        const y = cy + Math.sin(t + rot) * r;
+        if (k) ctx.lineTo(x, y);
+        else ctx.moveTo(x, y);
+      }
+      ctx.stroke();
+    }
+  }
+  // Seal.
+  const seal = R * 0.34;
+  const path = new Path2D();
+  path.arc(cx, cy, seal, 0, Math.PI * 2);
+  l.color.fillStyle = l.settings.stock;
+  l.color.fill(path);
+  l.bare.fillStyle = "#222";
+  l.bare.fill(path);
+  l.height.fillStyle = "#000";
+  l.height.fill(path);
+  l.hairline(cx - seal, cy - seal, seal * 2, seal * 2, seal, Math.max(1, unitBox * 0.003));
+  const letter = ((text.title || text.eyebrow || "A").trim()[0] ?? "A").toUpperCase();
+  l.text(letter, cx, cy + seal * 0.03, {
+    size: seal * 1.05,
+    weight: 600,
+    align: "center",
+    baseline: "middle",
+    finish: "foil",
+  });
+  const inset = 4 * u;
+  l.hairline(inset, inset, w - inset * 2, h - inset * 2, 3 * u, Math.max(1, 0.26 * u));
+  l.text(text.eyebrow.toUpperCase(), cx, inset + unitBox * 0.07, {
+    size: unitBox * 0.024,
+    weight: 600,
+    align: "center",
+    tracking: 0.22,
+    finish: "foil",
+    maxWidth: w * 0.8,
+  });
+  l.text(text.number, cx, h - inset - unitBox * 0.045, {
+    size: unitBox * 0.022,
+    mono: true,
+    weight: 500,
+    align: "center",
+    finish: "foil",
+    maxWidth: w * 0.8,
+  });
+};
+
+// ── Merge ─────────────────────────────────────────────────────────────
+
+/** Write three greyscale canvases into one RGB canvas, channel by channel. */
+const mergeMaps = (
+  side: string,
+  w: number,
+  h: number,
+  r: HTMLCanvasElement,
+  g: HTMLCanvasElement,
+  b: HTMLCanvasElement,
+): HTMLCanvasElement => {
+  const out = canvasOf(`${side}-maps`, w, h);
+  const ctx = ctxOf(out);
+  ctx.fillStyle = "#000";
+  ctx.fillRect(0, 0, w, h);
+  const scratch = canvasOf(`${side}-scratch`, w, h);
+  const sc = ctxOf(scratch);
+  const channel = (from: HTMLCanvasElement, tint: string) => {
+    sc.globalCompositeOperation = "source-over";
+    sc.drawImage(from, 0, 0);
+    sc.globalCompositeOperation = "multiply";
+    sc.fillStyle = tint;
+    sc.fillRect(0, 0, w, h);
+    ctx.globalCompositeOperation = "lighter";
+    ctx.drawImage(scratch, 0, 0);
+  };
+  channel(r, "#f00");
+  channel(g, "#0f0");
+  channel(b, "#00f");
+  ctx.globalCompositeOperation = "source-over";
+  return out;
+};
+
+const composeSide = (
+  side: string,
+  w: number,
+  h: number,
+  input: ComposeInput,
+  draw: (l: Layers, input: ComposeInput) => void,
+): SheetSide => {
+  const l = new Layers(side, w, h, input.settings);
+  draw(l, input);
+  return {
+    albedo: l.color.canvas,
+    maps: mergeMaps(side, w, h, l.bare.canvas, l.height.canvas, l.through.canvas),
+  };
+};
+
+/** Print both sides of the card for the template in `settings`. */
+export const composeCard = (input: ComposeInput, aspect: { width: number; height: number }): CardSheets => {
+  const longEdge = input.longEdge ?? DEFAULT_LONG_EDGE;
+  const w = Math.max(16, Math.round(aspect.width * longEdge));
+  const h = Math.max(16, Math.round(aspect.height * longEdge));
+  const front = composeSide("front", w, h, input, TEMPLATE[input.settings.template]);
+  return { front, back: input.frontOnly ? front : composeSide("back", w, h, input, backSide) };
+};
+
+/**
+ * {@link composeCard} in two tasks: the front, a yield, then the back. Each
+ * side is ~half of a re-print's main-thread time (two 1400 px sheets of art,
+ * type and foil masks), so a preset switch no longer lands as one long task.
+ */
+export const composeCardAsync = async (
+  input: ComposeInput,
+  aspect: { width: number; height: number },
+): Promise<CardSheets> => {
+  const longEdge = input.longEdge ?? DEFAULT_LONG_EDGE;
+  const w = Math.max(16, Math.round(aspect.width * longEdge));
+  const h = Math.max(16, Math.round(aspect.height * longEdge));
+  const front = composeSide("front", w, h, input, TEMPLATE[input.settings.template]);
+  if (input.frontOnly) return { front, back: front };
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  return { front, back: composeSide("back", w, h, input, backSide) };
+};
+
+/** A built-in art's little picture, for its tile (a data URL). */
+export const artThumbnail = (art: string, letter: string, width: number, height: number): string => {
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const mask = document.createElement("canvas");
+  mask.width = width;
+  mask.height = height;
+  const color = canvas.getContext("2d");
+  const foil = mask.getContext("2d");
+  if (!color || !foil) return "";
+  const paint = ART_PAINTERS[art];
+  color.fillStyle = "#0b0b12";
+  color.fillRect(0, 0, width, height);
+  paint?.({ color, foil, x: 0, y: 0, w: width, h: height, letter, fontFamily: displayFamily() });
+  return canvas.toDataURL("image/webp", 0.82);
+};
+
+```
+
+## src/lib/holo-card/art.ts — verbatim (the built-in art)
+```ts
+/**
+ * Holo Card — the built-in artwork, painted in code (original, no assets).
+ *
+ * A painter draws into two canvases at once: `color` is the print; `foil` is a
+ * greyscale mask of how much foil comes through it, so each picture decides
+ * where it shimmers (an eclipse's corona, the facets of a low-poly fox). Every
+ * painter works in the box it is given, from a fixed seed, so a look always
+ * rebuilds the same picture at any size.
+ */
+
+export interface ArtTarget {
+  color: CanvasRenderingContext2D;
+  foil: CanvasRenderingContext2D;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** Used by the monogram. */
+  letter: string;
+  /** Display font family for the monogram. */
+  fontFamily: string;
+}
+
+const rng = (seed: number) => () => {
+  seed = (seed + 0x6d2b79f5) | 0;
+  let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+};
+
+const grey = (v: number): string => {
+  const c = Math.round(Math.min(1, Math.max(0, v)) * 255);
+  return `rgb(${c},${c},${c})`;
+};
+
+const rect = (ctx: CanvasRenderingContext2D, t: ArtTarget, fill: string | CanvasGradient) => {
+  ctx.fillStyle = fill;
+  ctx.fillRect(t.x, t.y, t.w, t.h);
+};
+
+const vertical = (
+  ctx: CanvasRenderingContext2D,
+  t: ArtTarget,
+  stops: readonly (readonly [number, string])[],
+): CanvasGradient => {
+  const g = ctx.createLinearGradient(0, t.y, 0, t.y + t.h);
+  for (const [at, c] of stops) g.addColorStop(at, c);
+  return g;
+};
+
+const radial = (
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  r: number,
+  stops: readonly (readonly [number, string])[],
+): CanvasGradient => {
+  const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
+  for (const [at, c] of stops) g.addColorStop(at, c);
+  return g;
+};
+
+/** The "contain" radius of the box — pictures compose around it. */
+const unit = (t: ArtTarget) => Math.min(t.w, t.h);
+
+// ── Eclipse ───────────────────────────────────────────────────────────
+
+const eclipse = (t: ArtTarget) => {
+  const { color: c, foil: f } = t;
+  const u = unit(t);
+  const cx = t.x + t.w / 2;
+  const cy = t.y + t.h * 0.42;
+  const r = u * 0.26;
+  const rand = rng(11);
+
+  rect(c, t, vertical(c, t, [
+    [0, "#07051a"],
+    [0.42, "#2a0f4a"],
+    [0.72, "#a22a5e"],
+    [0.88, "#ff7a3d"],
+    [1, "#ffc36b"],
+  ]));
+  rect(f, t, grey(0.42));
+
+  // Stars.
+  c.fillStyle = "#fff";
+  for (let i = 0; i < 180; i++) {
+    const sx = t.x + rand() * t.w;
+    const sy = t.y + rand() * t.h * 0.55;
+    c.globalAlpha = rand() * 0.8;
+    const s = (0.4 + rand()) * u * 0.0024;
+    c.fillRect(sx, sy, s, s);
+  }
+  c.globalAlpha = 1;
+
+  // Corona: a soft bloom, then rays of uneven length.
+  c.globalCompositeOperation = "lighter";
+  c.fillStyle = radial(c, cx, cy, r * 3.3, [
+    [0.25, "rgba(255,190,130,0.85)"],
+    [0.42, "rgba(255,92,120,0.34)"],
+    [1, "rgba(120,40,200,0)"],
+  ]);
+  c.fillRect(t.x, t.y, t.w, t.h);
+  f.fillStyle = radial(f, cx, cy, r * 2.6, [
+    [0.3, grey(1)],
+    [1, grey(0.42)],
+  ]);
+  f.fillRect(t.x, t.y, t.w, t.h);
+
+  const rays = 300;
+  for (let i = 0; i < rays; i++) {
+    const a = (i / rays) * Math.PI * 2 + rand() * 0.012;
+    const wave = 0.5 + 0.5 * Math.sin(a * 7 + 1.3) * Math.sin(a * 3);
+    const len = r * (1.06 + 0.5 * wave + rand() * rand() * 1.6);
+    c.strokeStyle = `rgba(255,${190 + rand() * 60},${150 + rand() * 90},${0.1 + rand() * 0.42})`;
+    c.lineWidth = u * 0.0016;
+    c.beginPath();
+    c.moveTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r);
+    c.lineTo(cx + Math.cos(a) * len, cy + Math.sin(a) * len);
+    c.stroke();
+  }
+  c.globalCompositeOperation = "source-over";
+
+  // Orbits.
+  for (let i = 0; i < 3; i++) {
+    const rr = r * (1.62 + i * 0.52);
+    c.strokeStyle = `rgba(255,230,210,${0.32 - i * 0.08})`;
+    c.lineWidth = u * 0.0018;
+    c.beginPath();
+    c.arc(cx, cy, rr, 0, Math.PI * 2);
+    c.stroke();
+    f.strokeStyle = grey(1);
+    f.lineWidth = u * 0.003;
+    f.beginPath();
+    f.arc(cx, cy, rr, 0, Math.PI * 2);
+    f.stroke();
+  }
+
+  // The dead sun, with a hairline of light.
+  c.fillStyle = "#020106";
+  c.beginPath();
+  c.arc(cx, cy, r, 0, Math.PI * 2);
+  c.fill();
+  c.strokeStyle = "rgba(255,240,220,0.95)";
+  c.lineWidth = u * 0.004;
+  c.stroke();
+  f.fillStyle = grey(0);
+  f.beginPath();
+  f.arc(cx, cy, r, 0, Math.PI * 2);
+  f.fill();
+
+  // The ground: two ridges.
+  const ridge = (base: number, amp: number, col: string, foilV: number, phase: number) => {
+    const path = new Path2D();
+    path.moveTo(t.x, t.y + t.h);
+    for (let i = 0; i <= 80; i++) {
+      const k = i / 80;
+      const y =
+        t.y +
+        t.h * base +
+        Math.sin(k * 9 + phase) * amp * t.h +
+        Math.sin(k * 23 + phase * 2) * amp * 0.3 * t.h;
+      path.lineTo(t.x + k * t.w, y);
+    }
+    path.lineTo(t.x + t.w, t.y + t.h);
+    path.closePath();
+    c.fillStyle = col;
+    c.fill(path);
+    f.fillStyle = grey(foilV);
+    f.fill(path);
+  };
+  ridge(0.84, 0.014, "#3b0d2b", 0.18, 1.2);
+  ridge(0.9, 0.012, "#0b0410", 0.05, 3.4);
+};
+
+// ── Fox ───────────────────────────────────────────────────────────────
+
+/** Half of a low-poly fox head on a 100 × 100 grid (mirrored about x = 50). */
+const FOX: readonly { p: readonly number[]; c: string; f: number }[] = [
+  { p: [18, 8, 15, 42, 30, 34], c: "#ee7b2c", f: 0.55 },
+  { p: [18, 8, 30, 34, 38, 30], c: "#b5461a", f: 0.25 },
+  { p: [22, 21, 29, 32, 22, 36], c: "#2c1319", f: 0.0 },
+  { p: [38, 30, 50, 34, 42, 48], c: "#f48d3c", f: 0.9 },
+  { p: [50, 34, 50, 57, 42, 48], c: "#d9651f", f: 0.35 },
+  { p: [30, 34, 38, 30, 42, 48], c: "#e8742a", f: 0.6 },
+  { p: [15, 42, 30, 34, 42, 48], c: "#f79a48", f: 1.0 },
+  { p: [15, 42, 42, 48, 28, 58], c: "#d45f1e", f: 0.3 },
+  { p: [15, 42, 28, 58, 6, 63], c: "#fdeeda", f: 0.85 },
+  { p: [6, 63, 28, 58, 30, 73], c: "#f4d6b2", f: 0.55 },
+  { p: [28, 58, 42, 48, 40, 66], c: "#b84d1a", f: 0.15 },
+  { p: [28, 58, 40, 66, 30, 73], c: "#fff5e8", f: 1.0 },
+  { p: [30, 73, 40, 66, 50, 89], c: "#f3d5b0", f: 0.5 },
+  { p: [40, 66, 50, 57, 50, 81], c: "#ea7a2c", f: 0.65 },
+  { p: [42, 48, 50, 57, 40, 66], c: "#a84316", f: 0.1 },
+  { p: [40, 66, 50, 81, 50, 89], c: "#fff5e8", f: 0.9 },
+  { p: [30, 73, 50, 89, 50, 97], c: "#d6bb98", f: 0.3 },
+];
+
+const fox = (t: ArtTarget) => {
+  const { color: c, foil: f } = t;
+  const u = unit(t) * 0.86;
+  const ox = t.x + (t.w - u) / 2;
+  const oy = t.y + (t.h - u) / 2 + u * 0.01;
+  const cx = t.x + t.w / 2;
+  const cy = t.y + t.h * 0.52;
+  const R = Math.hypot(t.w, t.h) * 0.62;
+
+  rect(c, t, radial(c, cx, cy, R, [
+    [0, "#7c3bb5"],
+    [0.4, "#35206e"],
+    [1, "#0a0a24"],
+  ]));
+  rect(f, t, grey(0.85));
+
+  // A sunburst behind the head.
+  const rays = 24;
+  c.save();
+  for (let i = 0; i < rays; i++) {
+    if (i % 2) continue;
+    const a0 = (i / rays) * Math.PI * 2 - 0.1;
+    const a1 = ((i + 1) / rays) * Math.PI * 2 - 0.1;
+    const p = new Path2D();
+    p.moveTo(cx, cy);
+    p.lineTo(cx + Math.cos(a0) * R, cy + Math.sin(a0) * R);
+    p.lineTo(cx + Math.cos(a1) * R, cy + Math.sin(a1) * R);
+    p.closePath();
+    c.fillStyle = "rgba(255,160,220,0.08)";
+    c.fill(p);
+    f.fillStyle = grey(1);
+    f.fill(p);
+  }
+  c.restore();
+
+  c.fillStyle = radial(c, cx, cy, u * 0.5, [
+    [0, "rgba(255,170,100,0.55)"],
+    [1, "rgba(255,120,120,0)"],
+  ]);
+  c.fillRect(t.x, t.y, t.w, t.h);
+
+  const tri = (ctx: CanvasRenderingContext2D, fill: string, p: readonly number[], mirror: boolean) => {
+    const X = (x: number) => ox + (mirror ? 100 - x : x) * 0.01 * u;
+    const Y = (y: number) => oy + y * 0.01 * u;
+    ctx.fillStyle = fill;
+    ctx.strokeStyle = fill;
+    ctx.lineWidth = Math.max(1, u * 0.0014);
+    ctx.beginPath();
+    ctx.moveTo(X(p[0]), Y(p[1]));
+    ctx.lineTo(X(p[2]), Y(p[3]));
+    ctx.lineTo(X(p[4]), Y(p[5]));
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  };
+  for (const mirror of [false, true]) {
+    for (const facet of FOX) {
+      tri(c, facet.c, facet.p, mirror);
+      tri(f, grey(facet.f * (mirror ? 0.75 : 1)), facet.p, mirror);
+    }
+    // The eye.
+    tri(c, "#110814", [29, 49, 41, 53, 35, 57], mirror);
+    tri(f, grey(0), [29, 49, 41, 53, 35, 57], mirror);
+    tri(c, "#ffe29a", [31.6, 50.6, 36, 52, 33.6, 53.6], mirror);
+    tri(f, grey(1), [31.6, 50.6, 36, 52, 33.6, 53.6], mirror);
+  }
+  // The nose.
+  tri(c, "#160a10", [45, 80, 55, 80, 50, 88], false);
+  tri(f, grey(0), [45, 80, 55, 80, 50, 88], false);
+};
+
+// ── Orb ───────────────────────────────────────────────────────────────
+
+const orb = (t: ArtTarget) => {
+  const { color: c, foil: f } = t;
+  const u = unit(t);
+  const cx = t.x + t.w / 2;
+  const cy = t.y + t.h * 0.44;
+  const r = u * 0.34;
+
+  rect(c, t, vertical(c, t, [
+    [0, "#0a0d24"],
+    [0.55, "#1b2460"],
+    [0.74, "#5a2c86"],
+    [0.78, "#090a16"],
+    [1, "#020208"],
+  ]));
+  rect(f, t, grey(0.92));
+
+  c.fillStyle = radial(c, cx, cy, r * 2.3, [
+    [0.4, "rgba(120,160,255,0.38)"],
+    [1, "rgba(80,60,200,0)"],
+  ]);
+  c.fillRect(t.x, t.y, t.w, t.h);
+
+  // The floor's reflection.
+  c.save();
+  c.beginPath();
+  c.rect(t.x, t.y + t.h * 0.78, t.w, t.h * 0.22);
+  c.clip();
+  c.translate(cx, t.y + t.h * 0.78);
+  c.scale(1, 0.42);
+  c.fillStyle = radial(c, 0, r * 0.75, r * 1.05, [
+    [0, "rgba(180,200,255,0.5)"],
+    [1, "rgba(60,60,140,0)"],
+  ]);
+  c.fillRect(-t.w, -t.h, t.w * 2, t.h * 2);
+  c.restore();
+
+  // A chrome sphere: dark band across a bright sky, hot rim below.
+  c.save();
+  const sphere = new Path2D();
+  sphere.arc(cx, cy, r, 0, Math.PI * 2);
+  c.clip(sphere);
+  const body = c.createLinearGradient(0, cy - r, 0, cy + r);
+  body.addColorStop(0, "#f7f9ff");
+  body.addColorStop(0.3, "#a9bdf0");
+  body.addColorStop(0.47, "#3b4b9a");
+  body.addColorStop(0.51, "#05060f");
+  body.addColorStop(0.62, "#1a163c");
+  body.addColorStop(0.82, "#c55bb4");
+  body.addColorStop(1, "#ffe0c2");
+  c.fillStyle = body;
+  c.fillRect(cx - r, cy - r, r * 2, r * 2);
+  c.fillStyle = radial(c, cx, cy, r, [
+    [0.62, "rgba(0,0,0,0)"],
+    [1, "rgba(0,0,10,0.82)"],
+  ]);
+  c.fillRect(cx - r, cy - r, r * 2, r * 2);
+  c.fillStyle = radial(c, cx - r * 0.38, cy - r * 0.48, r * 0.5, [
+    [0, "rgba(255,255,255,0.98)"],
+    [1, "rgba(255,255,255,0)"],
+  ]);
+  c.fillRect(cx - r, cy - r, r * 2, r * 2);
+  c.restore();
+
+  f.fillStyle = radial(f, cx, cy, r, [
+    [0, grey(0.45)],
+    [0.8, grey(0.75)],
+    [1, grey(0.2)],
+  ]);
+  f.fill(sphere);
+
+  // A ring in the plane of the floor.
+  c.strokeStyle = "rgba(255,255,255,0.75)";
+  c.lineWidth = u * 0.003;
+  c.beginPath();
+  c.ellipse(cx, cy + r * 0.05, r * 1.42, r * 0.34, -0.24, 0.12, Math.PI + 0.1);
+  c.stroke();
+  f.strokeStyle = grey(1);
+  f.lineWidth = u * 0.005;
+  f.beginPath();
+  f.ellipse(cx, cy + r * 0.05, r * 1.42, r * 0.34, -0.24, 0.12, Math.PI + 0.1);
+  f.stroke();
+};
+
+// ── Nebula ────────────────────────────────────────────────────────────
+
+const noise2 = (size: number, seed: number) => {
+  const rand = rng(seed);
+  const grid = new Float32Array(size * size);
+  for (let i = 0; i < grid.length; i++) grid[i] = rand();
+  return (x: number, y: number) => {
+    const xi = Math.floor(x);
+    const yi = Math.floor(y);
+    const fx = x - xi;
+    const fy = y - yi;
+    const u = fx * fx * (3 - 2 * fx);
+    const v = fy * fy * (3 - 2 * fy);
+    const at = (a: number, b: number) => grid[((b & (size - 1)) * size + (a & (size - 1))) | 0];
+    const top = at(xi, yi) * (1 - u) + at(xi + 1, yi) * u;
+    const bot = at(xi, yi + 1) * (1 - u) + at(xi + 1, yi + 1) * u;
+    return top * (1 - v) + bot * v;
+  };
+};
+
+const nebula = (t: ArtTarget) => {
+  const { color: c, foil: f } = t;
+  // Per pixel on a small buffer, scaled up: it is all soft.
+  const bw = 260;
+  const bh = Math.max(2, Math.round((bw * t.h) / t.w));
+  const buf = document.createElement("canvas");
+  buf.width = bw;
+  buf.height = bh;
+  const ctx = buf.getContext("2d");
+  if (!ctx) return;
+  const mask = document.createElement("canvas");
+  mask.width = bw;
+  mask.height = bh;
+  const mtx = mask.getContext("2d");
+  if (!mtx) return;
+  const img = ctx.createImageData(bw, bh);
+  const mimg = mtx.createImageData(bw, bh);
+  const n = noise2(256, 5);
+  const fbm = (x: number, y: number) => {
+    let s = 0;
+    let a = 0.5;
+    for (let i = 0; i < 5; i++) {
+      s += a * n(x, y);
+      const nx = x * 1.75 + y * 1.1 + 13;
+      y = y * 1.75 - x * 1.1 + 7;
+      x = nx;
+      a *= 0.5;
+    }
+    return s;
+  };
+  const mix = (a: number, b: number, k: number) => a + (b - a) * k;
+  for (let y = 0; y < bh; y++) {
+    for (let x = 0; x < bw; x++) {
+      const u = (x / bw) * 3.1;
+      const v = (y / bw) * 3.1;
+      const w = fbm(u + 2, v + 7);
+      const d = fbm(u + w * 2.2, v + w * 1.6);
+      const e = fbm(u * 1.4 + 30, v * 1.4 - d * 1.6);
+      const dust = Math.pow(Math.max(0, d - 0.3) * 2.0, 2);
+      const hot = Math.pow(Math.max(0, e - 0.4) * 2.4, 2.4) * dust * 3;
+      const r = mix(5, 255, Math.min(1, dust * 0.8 + hot));
+      const g = mix(8, 90, dust) + hot * 180;
+      const b = mix(30, 220, Math.min(1, dust * 1.2)) + hot * 70;
+      const i = (y * bw + x) * 4;
+      img.data[i] = Math.min(255, r);
+      img.data[i + 1] = Math.min(255, g);
+      img.data[i + 2] = Math.min(255, b);
+      img.data[i + 3] = 255;
+      const m = Math.min(255, 40 + dust * 280 + hot * 240);
+      mimg.data[i] = m;
+      mimg.data[i + 1] = m;
+      mimg.data[i + 2] = m;
+      mimg.data[i + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  mtx.putImageData(mimg, 0, 0);
+  c.imageSmoothingQuality = "high";
+  f.imageSmoothingQuality = "high";
+  c.drawImage(buf, t.x, t.y, t.w, t.h);
+  f.drawImage(mask, t.x, t.y, t.w, t.h);
+  // Stars on top, with foil.
+  const rand = rng(77);
+  const u = unit(t);
+  for (let i = 0; i < 240; i++) {
+    const sx = t.x + rand() * t.w;
+    const sy = t.y + rand() * t.h;
+    const s = (0.3 + rand() * rand() * 2.2) * u * 0.0022;
+    c.fillStyle = `rgba(255,${230 + rand() * 25},${220 + rand() * 35},${0.4 + rand() * 0.6})`;
+    c.beginPath();
+    c.arc(sx, sy, s, 0, Math.PI * 2);
+    c.fill();
+    f.fillStyle = grey(1);
+    f.beginPath();
+    f.arc(sx, sy, s, 0, Math.PI * 2);
+    f.fill();
+  }
+};
+
+// ── Dunes ─────────────────────────────────────────────────────────────
+
+const dunes = (t: ArtTarget) => {
+  const { color: c, foil: f } = t;
+  const u = unit(t);
+  const cx = t.x + t.w * 0.62;
+  const cy = t.y + t.h * 0.42;
+
+  rect(c, t, vertical(c, t, [
+    [0, "#231546"],
+    [0.3, "#7a2f6b"],
+    [0.55, "#f06a4f"],
+    [0.72, "#ffc677"],
+  ]));
+  rect(f, t, grey(0.5));
+
+  c.fillStyle = radial(c, cx, cy, u * 0.72, [
+    [0.15, "rgba(255,226,170,0.9)"],
+    [1, "rgba(255,150,90,0)"],
+  ]);
+  c.fillRect(t.x, t.y, t.w, t.h);
+  c.fillStyle = "#fff4d2";
+  c.beginPath();
+  c.arc(cx, cy, u * 0.13, 0, Math.PI * 2);
+  c.fill();
+  f.fillStyle = grey(1);
+  f.beginPath();
+  f.arc(cx, cy, u * 0.13, 0, Math.PI * 2);
+  f.fill();
+
+  const layers = 6;
+  for (let i = 0; i < layers; i++) {
+    const k = i / (layers - 1);
+    const base = 0.5 + k * 0.42;
+    const amp = 0.06 - k * 0.012;
+    const phase = 1.7 + i * 2.3;
+    const path = new Path2D();
+    const crest: [number, number][] = [];
+    path.moveTo(t.x, t.y + t.h);
+    for (let j = 0; j <= 60; j++) {
+      const a = j / 60;
+      const y =
+        t.y +
+        t.h * base +
+        Math.sin(a * (2.3 + i * 0.4) * Math.PI + phase) * amp * t.h +
+        Math.sin(a * 9 + phase * 1.4) * amp * 0.22 * t.h;
+      const x = t.x + a * t.w;
+      path.lineTo(x, y);
+      crest.push([x, y]);
+    }
+    path.lineTo(t.x + t.w, t.y + t.h);
+    path.closePath();
+    const g = c.createLinearGradient(0, t.y + t.h * (base - amp), 0, t.y + t.h * (base + 0.26));
+    const warm = Math.round(235 - k * 200);
+    const mid = Math.round(100 - k * 84);
+    const blue = Math.round(84 - k * 56);
+    g.addColorStop(0, `rgb(${warm},${mid},${blue})`);
+    g.addColorStop(1, `rgb(${Math.round(warm * 0.26)},${Math.round(mid * 0.22)},${Math.round(blue * 0.5)})`);
+    c.fillStyle = g;
+    c.fill(path);
+    f.fillStyle = grey(0.42 - k * 0.3);
+    f.fill(path);
+    // The lit crest.
+    c.strokeStyle = `rgba(255,226,180,${0.5 - k * 0.3})`;
+    c.lineWidth = u * 0.0024;
+    f.strokeStyle = grey(1);
+    f.lineWidth = u * 0.004;
+    for (const ctx of [c, f]) {
+      ctx.beginPath();
+      crest.forEach(([x, y], j) => (j ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+      ctx.stroke();
+    }
+  }
+};
+
+// ── Sigil ─────────────────────────────────────────────────────────────
+
+const sigil = (t: ArtTarget) => {
+  const { color: c, foil: f } = t;
+  const u = unit(t);
+  // On a wide card it sits right, clear of the type.
+  const cx = t.x + t.w * (t.w > t.h * 1.2 ? 0.7 : 0.5);
+  const cy = t.y + t.h / 2;
+  const R = u * 0.46;
+
+  rect(c, t, radial(c, cx, cy, Math.hypot(t.w, t.h) * 0.6, [
+    [0, "#1a1712"],
+    [1, "#050505"],
+  ]));
+  rect(f, t, grey(0.05));
+
+  const both = (draw: (ctx: CanvasRenderingContext2D) => void, width: number) => {
+    c.strokeStyle = "#f4dcae";
+    c.lineWidth = width;
+    f.strokeStyle = grey(1);
+    f.lineWidth = width * 1.2;
+    for (const ctx of [c, f]) {
+      ctx.beginPath();
+      draw(ctx);
+      ctx.stroke();
+    }
+  };
+  const circle = (r: number, w: number) =>
+    both((x) => x.arc(cx, cy, r, 0, Math.PI * 2), w);
+  const poly = (n: number, r: number, rot: number, w: number, step = 1) =>
+    both((x) => {
+      for (let i = 0; i <= n; i++) {
+        const a = rot + (i * step * Math.PI * 2) / n;
+        const px = cx + Math.cos(a) * r;
+        const py = cy + Math.sin(a) * r;
+        if (i) x.lineTo(px, py);
+        else x.moveTo(px, py);
+      }
+    }, w);
+
+  const thin = u * 0.0026;
+  const mid = u * 0.0042;
+  circle(R, mid);
+  circle(R * 0.965, thin);
+  circle(R * 0.62, thin);
+  circle(R * 0.27, mid);
+  poly(12, R * 0.965, -Math.PI / 2, thin, 5);
+  poly(6, R * 0.62, -Math.PI / 2, mid);
+  poly(6, R * 0.62, -Math.PI / 2, thin, 2);
+  poly(3, R * 0.27, -Math.PI / 2, thin);
+  poly(3, R * 0.27, Math.PI / 2, thin);
+
+  // Tick marks and petals.
+  for (let i = 0; i < 72; i++) {
+    const a = (i / 72) * Math.PI * 2;
+    const long = i % 6 === 0;
+    both((x) => {
+      x.moveTo(cx + Math.cos(a) * R * (long ? 1.03 : 1.015), cy + Math.sin(a) * R * (long ? 1.03 : 1.015));
+      x.lineTo(cx + Math.cos(a) * R * 1.06, cy + Math.sin(a) * R * 1.06);
+    }, thin);
+  }
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2;
+    both((x) => x.arc(cx + Math.cos(a) * R * 0.445, cy + Math.sin(a) * R * 0.445, R * 0.175, 0, Math.PI * 2), thin * 0.8);
+  }
+  c.fillStyle = "#f4dcae";
+  f.fillStyle = grey(1);
+  for (const ctx of [c, f]) {
+    ctx.beginPath();
+    ctx.arc(cx, cy, R * 0.05, 0, Math.PI * 2);
+    ctx.fill();
+  }
+};
+
+// ── Aura ──────────────────────────────────────────────────────────────
+
+const aura = (t: ArtTarget) => {
+  const { color: c, foil: f } = t;
+  rect(c, t, "#160f3a");
+  rect(f, t, grey(0.72));
+  const blobs: readonly (readonly [number, number, number, string, number])[] = [
+    [0.18, 0.18, 0.9, "rgba(255,70,170,0.95)", 0.95],
+    [0.88, 0.12, 0.8, "rgba(255,170,70,0.9)", 1],
+    [0.8, 0.72, 0.92, "rgba(50,110,255,0.95)", 0.8],
+    [0.12, 0.92, 0.8, "rgba(40,240,210,0.85)", 1],
+    [0.52, 0.48, 0.5, "rgba(255,255,255,0.7)", 0.6],
+  ];
+  const big = Math.max(t.w, t.h);
+  for (const [px, py, s, col, m] of blobs) {
+    const x = t.x + t.w * px;
+    const y = t.y + t.h * py;
+    const transparent = col.replace(/[\d.]+\)$/, "0)");
+    c.fillStyle = radial(c, x, y, big * s * 0.72, [
+      [0, col],
+      [1, transparent],
+    ]);
+    c.fillRect(t.x, t.y, t.w, t.h);
+    f.fillStyle = radial(f, x, y, big * s * 0.5, [
+      [0, `rgba(255,255,255,${m * 0.4})`],
+      [1, "rgba(255,255,255,0)"],
+    ]);
+    f.fillRect(t.x, t.y, t.w, t.h);
+  }
+  // Fine concentric contours, like a pressed film.
+  const u = unit(t);
+  c.strokeStyle = "rgba(255,255,255,0.12)";
+  c.lineWidth = u * 0.0018;
+  f.strokeStyle = grey(1);
+  f.lineWidth = u * 0.003;
+  for (let i = 1; i < 14; i++) {
+    const r = big * 0.075 * i;
+    for (const ctx of [c, f]) {
+      ctx.beginPath();
+      ctx.ellipse(t.x + t.w * 0.5, t.y + t.h * 0.5, r, r * 0.86, 0.5, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+};
+
+// ── Peaks ─────────────────────────────────────────────────────────────
+
+const peaks = (t: ArtTarget) => {
+  const { color: c, foil: f } = t;
+  const u = unit(t);
+  const rand = rng(23);
+
+  rect(c, t, vertical(c, t, [
+    [0, "#050a1e"],
+    [0.45, "#123059"],
+    [0.68, "#4a9bb0"],
+    [0.82, "#b7efd9"],
+  ]));
+  rect(f, t, grey(0.6));
+
+  // The aurora.
+  c.globalCompositeOperation = "lighter";
+  for (let i = 0; i < 90; i++) {
+    const k = i / 90;
+    const x = t.x + k * t.w;
+    const y = t.y + t.h * (0.2 + 0.1 * Math.sin(k * 6.4 + 0.6) + 0.04 * Math.sin(k * 21));
+    const len = t.h * (0.22 + 0.16 * Math.sin(k * 9 + 2));
+    const g = c.createLinearGradient(0, y, 0, y + len);
+    g.addColorStop(0, "rgba(160,70,255,0)");
+    g.addColorStop(0.5, "rgba(90,255,190,0.17)");
+    g.addColorStop(1, "rgba(60,255,180,0)");
+    c.fillStyle = g;
+    c.fillRect(x, y, t.w / 70, len);
+  }
+  c.globalCompositeOperation = "source-over";
+
+  for (let i = 0; i < 120; i++) {
+    const s = (0.4 + rand() * rand() * 1.6) * u * 0.002;
+    c.fillStyle = `rgba(255,255,255,${0.3 + rand() * 0.6})`;
+    c.beginPath();
+    c.arc(t.x + rand() * t.w, t.y + rand() * t.h * 0.5, s, 0, Math.PI * 2);
+    c.fill();
+  }
+
+  const range = (base: number, amp: number, teeth: number, dark: string, snow: string, seed: number, foilV: number) => {
+    const r = rng(seed);
+    const points: [number, number][] = [];
+    for (let i = 0; i <= teeth; i++) {
+      const jitter = (r() - 0.5) * (t.w / teeth) * 0.55;
+      const x = t.x + (i / teeth) * t.w + jitter;
+      const y = t.y + t.h * (base - (i % 2 ? amp * (0.55 + r() * 0.75) : amp * r() * 0.12));
+      points.push([x, y]);
+    }
+    const body = new Path2D();
+    body.moveTo(t.x, t.y + t.h);
+    for (const [x, y] of points) body.lineTo(x, y);
+    body.lineTo(t.x + t.w, t.y + t.h);
+    body.closePath();
+    c.fillStyle = dark;
+    c.fill(body);
+    f.fillStyle = grey(foilV * 0.35);
+    f.fill(body);
+    // Lit faces: from each peak down its left flank.
+    for (let i = 1; i < points.length - 1; i += 2) {
+      const [px, py] = points[i];
+      const [lx, ly] = points[i - 1];
+      const [rx, ry] = points[i + 1];
+      const face = new Path2D();
+      face.moveTo(px, py);
+      face.lineTo(lx, ly);
+      face.lineTo(px - (px - lx) * 0.12, Math.max(ly, ry) + t.h * 0.05);
+      face.closePath();
+      c.fillStyle = snow;
+      c.fill(face);
+      f.fillStyle = grey(foilV);
+      f.fill(face);
+      const tip = new Path2D();
+      const d = 0.22;
+      tip.moveTo(px, py);
+      tip.lineTo(px + (rx - px) * d, py + (ry - py) * d);
+      tip.lineTo(px + (rx - px) * d * 0.25, py + (ry - py) * d * 1.25);
+      tip.lineTo(px + (lx - px) * d, py + (ly - py) * d);
+      tip.closePath();
+      c.fillStyle = "rgba(255,255,255,0.86)";
+      c.fill(tip);
+      f.fillStyle = grey(1);
+      f.fill(tip);
+    }
+  };
+  range(0.72, 0.26, 7, "#2b4f76", "rgba(173,220,240,0.65)", 3, 0.75);
+  range(0.84, 0.28, 9, "#142a4a", "rgba(120,170,205,0.6)", 8, 0.55);
+  range(0.97, 0.26, 7, "#060e20", "rgba(60,96,132,0.65)", 14, 0.3);
+};
+
+// ── Monogram ──────────────────────────────────────────────────────────
+
+const monogram = (t: ArtTarget) => {
+  const { color: c, foil: f } = t;
+  const u = unit(t);
+  rect(c, t, vertical(c, t, [
+    [0, "#191208"],
+    [1, "#050403"],
+  ]));
+  rect(f, t, grey(0.06));
+
+  // Pinstripes, foil on dark.
+  c.strokeStyle = "rgba(220,180,110,0.1)";
+  c.lineWidth = u * 0.0018;
+  f.strokeStyle = grey(0.5);
+  f.lineWidth = u * 0.0018;
+  const big = t.w + t.h;
+  for (let i = -30; i < 60; i++) {
+    const x = t.x + (i / 40) * big;
+    for (const ctx of [c, f]) {
+      ctx.beginPath();
+      ctx.moveTo(x, t.y);
+      ctx.lineTo(x - t.h, t.y + t.h);
+      ctx.stroke();
+    }
+  }
+  // The letter, huge and off to the right.
+  const wide = t.w > t.h * 1.2;
+  const size = wide ? t.h * 0.82 : t.h * 0.8;
+  const font = `700 ${size}px ${t.fontFamily}`;
+  const lx = t.x + t.w * (wide ? 0.86 : 0.56);
+  const ly = t.y + t.h * (wide ? 0.34 : 0.42);
+  for (const ctx of [c, f]) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(t.x, t.y, t.w, t.h);
+    ctx.clip();
+    ctx.font = font;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    if (ctx === c) {
+      ctx.fillStyle = "#c79c52";
+      ctx.fillText(t.letter, lx, ly);
+    } else {
+      ctx.fillStyle = grey(1);
+      ctx.fillText(t.letter, lx, ly);
+    }
+    ctx.restore();
+  }
+};
+
+const none = (t: ArtTarget) => {
+  rect(t.foil, t, grey(1));
+};
+
+export const ART_PAINTERS: Record<string, (t: ArtTarget) => void> = {
+  eclipse,
+  fox,
+  orb,
+  nebula,
+  dunes,
+  sigil,
+  aura,
+  peaks,
+  monogram,
+  none,
+};
+
+```
+
+## src/data/holo-card-presets.ts — verbatim (the data module `engine.ts` and `compose.ts` import: the choices, `foilIndex`, `shapeOf`, `sameSilhouette` and the `HoloSettings` / `HoloText` types)
+```ts
+import type { CardShape } from "@/lib/holo-card/geometry";
+
+// ── Choices ───────────────────────────────────────────────────────────
+
+export const TEMPLATES = [
+  { id: "trading", name: "Trading", about: "A collectible: framed art window, title row and a text panel." },
+  { id: "fullart", name: "Full art", about: "Art to the edges with the type laid over it." },
+  { id: "membership", name: "Membership", about: "A bank-card shape with a chip, a raised number and a hologram patch." },
+  { id: "pricing", name: "Pricing", about: "A tier card: the price large, what you get listed under it." },
+  { id: "ticket", name: "Ticket", about: "A wide pass with bitten notches, a perforated stub and a barcode." },
+  { id: "badge", name: "Badge", about: "A lanyard pass with a real slot, a portrait window and an ID strip." },
+] as const;
+export type HoloTemplate = (typeof TEMPLATES)[number]["id"];
+
+/** The engine's index of each foil is its position here (`uFoilA` / `uFoilB`). */
+export const FOILS = [
+  { id: "spectrum", name: "Spectrum", about: "A ribbed diffraction foil: rainbow pillars that sweep with the tilt." },
+  { id: "cosmos", name: "Cosmos", about: "A nebula in the film, with star layers floating at different depths." },
+  { id: "radiant", name: "Radiant", about: "A diamond crosshatch; every cell flashes on its own diagonal." },
+  { id: "ice", name: "Cracked Ice", about: "Hard shards, each with its own grating, flashing in and out." },
+  { id: "chrome", name: "Chrome", about: "Liquid mirror metal reflecting the studio's softboxes." },
+  { id: "gold", name: "Gold Leaf", about: "Crinkled warm leaf with hot, broken highlights." },
+  { id: "prism", name: "Prism", about: "Faceted triangles that split the light into separate colours." },
+  { id: "pearl", name: "Pearl", about: "A soft thin film: pastel, angle-led, with fine mica." },
+  { id: "glitter", name: "Glitter", about: "A dense flake bed; each flake glints at its own angle." },
+  { id: "disc", name: "Disc", about: "Circular grooves: the bow-tie rainbow of a compact disc." },
+  { id: "silk", name: "Silk", about: "Slow liquid folds with an oil-film sheen." },
+  { id: "guilloche", name: "Guilloche", about: "Banknote rosette lines, lit like a security hologram." },
+] as const;
+export type HoloFoil = (typeof FOILS)[number]["id"];
+export const foilIndex = (id: HoloFoil): number => FOILS.findIndex((f) => f.id === id);
+
+export const ARTS = [
+  { id: "eclipse", name: "Eclipse" },
+  { id: "fox", name: "Fox" },
+  { id: "orb", name: "Orb" },
+  { id: "nebula", name: "Nebula" },
+  { id: "dunes", name: "Dunes" },
+  { id: "sigil", name: "Sigil" },
+  { id: "aura", name: "Aura" },
+  { id: "peaks", name: "Peaks" },
+  { id: "monogram", name: "Monogram" },
+  { id: "none", name: "Bare foil" },
+] as const;
+export type HoloArt = (typeof ARTS)[number]["id"];
+
+export const FINISHES = ["foil", "ink", "emboss"] as const;
+export type HoloFinish = (typeof FINISHES)[number];
+
+/** The card's silhouette per template (long edge = 1; radius and thickness are knobs). */
+export const shapeOf = (template: HoloTemplate, radius: number, thickness: number): CardShape => {
+  const base = { radius, thickness };
+  switch (template) {
+    case "membership":
+      return { ...base, width: 1, height: 0.63 };
+    case "ticket":
+      return { ...base, width: 1, height: 0.44, notch: { x: 0.24, radius: 0.026 } };
+    case "badge":
+      return { ...base, width: 0.72, height: 1, slot: { y: 0.445, width: 0.13, height: 0.03 } };
+    default:
+      return { ...base, width: 5 / 7, height: 1 };
+  }
+};
+
+/** Whether two templates share a silhouette (no spin between them). */
+export const sameSilhouette = (a: HoloTemplate, b: HoloTemplate): boolean => {
+  const sa = shapeOf(a, 0, 0);
+  const sb = shapeOf(b, 0, 0);
+  return sa.width === sb.width && sa.height === sb.height && !sa.notch === !sb.notch && !sa.slot === !sb.slot;
+};
+
+// ── Settings ──────────────────────────────────────────────────────────
+
+export interface HoloSettings {
+  template: HoloTemplate;
+  art: HoloArt;
+  foil: HoloFoil;
+  // Foil
+  /** How bright the foil reflects. */
+  foilGain: number;
+  /** Pattern scale (bigger = larger pillars, shards, facets). */
+  foilScale: number;
+  /** Rotates the foil's colours, degrees. */
+  hue: number;
+  /** 0 = silver, 1 = true spectrum, more = oversaturated. */
+  chroma: number;
+  /** Flake glints on top of the pattern. */
+  sparkle: number;
+  /** Foil coming through the printed art. */
+  artFoil: number;
+  /** Foil on the bare areas: frame, stamped type, transparent pixels. */
+  frameFoil: number;
+  /** Multiplies the foil's colour (silver = white, gold = warm). */
+  foilTint: string;
+  // Light
+  /** The clear coat's glare. */
+  glare: number;
+  /** How soft the studio's lights read in the reflections. */
+  softness: number;
+  /** Fill on the printed art. */
+  ambient: number;
+  /** Glow bleeding out of the brightest glints. */
+  bloom: number;
+  lightColor: string;
+  // Motion
+  /** Max tilt, degrees. */
+  tilt: number;
+  /** 0 = settles at once, 1 = rings. */
+  bounce: number;
+  /** Idle sway when untouched. */
+  sway: number;
+  gyro: boolean;
+  // Card
+  stock: string;
+  ink: string;
+  edge: string;
+  finish: HoloFinish;
+  radius: number;
+  thickness: number;
+  /** Depth of the embossing (type, lines, and a little from the art). */
+  relief: number;
+  /** Art crop. */
+  artZoom: number;
+  artX: number;
+  artY: number;
+  // Stage
+  background: string;
+  glowColor: string;
+  glow: number;
+}
+
+export interface HoloText {
+  eyebrow: string;
+  title: string;
+  subtitle: string;
+  number: string;
+}
+
+```

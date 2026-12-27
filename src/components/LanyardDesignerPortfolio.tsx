@@ -50,6 +50,9 @@ import {
 import { Lanyard3D } from './Lanyard3D';
 import { SafeImage } from './SafeImage';
 import { ScrollZoomBackground } from './ScrollZoomBackground';
+import HoloCardView from './HoloCardView';
+import { SkewInHeading } from './SkewInHeading';
+import { SoftFocusText } from './SoftFocusText';
 import {
   auth,
   signInWithGoogle,
@@ -970,20 +973,18 @@ export function LanyardDesignerPortfolio({
             <div className="mx-auto grid max-w-[1440px] grid-cols-1 items-stretch px-6 md:px-10 lg:min-h-[calc(100svh-52px)] lg:grid-cols-12 lg:gap-6 lg:px-12">
               {/* Left Editorial Headline Column */}
               <div className="order-2 flex flex-col justify-center pb-14 pt-2 lg:order-1 lg:col-span-6 lg:py-28 lg:pr-6">
-                <p className="mb-5 text-sm font-medium opacity-75">
-                  {content.hero.kickerRole}
-                  {content.hero.kickerCity && (
-                    <>
-                      <span className="mx-2 opacity-40" aria-hidden="true">·</span>
-                      {content.hero.kickerCity}
-                    </>
-                  )}
-                </p>
+                <SoftFocusText
+                  key={initialContentReady ? 'hero-kicker-ready' : 'hero-kicker-loading'}
+                  className="mb-5 text-sm font-medium opacity-75"
+                >
+                  {[content.hero.kickerRole, content.hero.kickerCity]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </SoftFocusText>
 
-                <motion.h1
-                  initial={reducedMotion ? false : { opacity: 0, y: 20 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.65, ease: [0.16, 1, 0.3, 1] }}
+                <SkewInHeading
+                  key={initialContentReady ? 'hero-h1-ready' : 'hero-h1-loading'}
+                  tag="h1"
                   className="max-w-xl font-display text-[clamp(2.9rem,5.9vw,5.4rem)] font-extrabold leading-[0.94] tracking-[-0.045em]"
                 >
                   {content.hero.headline}
@@ -991,16 +992,14 @@ export function LanyardDesignerPortfolio({
                     !/[.!?]$/.test(content.hero.headline.trim()) && (
                       <span style={{ color: content.accentColor }}>.</span>
                     )}
-                </motion.h1>
+                </SkewInHeading>
 
-                <motion.p
-                  initial={reducedMotion ? false : { opacity: 0, y: 16 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.65, delay: 0.08, ease: [0.16, 1, 0.3, 1] }}
+                <SoftFocusText
+                  key={initialContentReady ? 'hero-sub-ready' : 'hero-sub-loading'}
                   className="mt-6 max-w-md text-base leading-relaxed opacity-80 md:text-[17px]"
                 >
                   {content.hero.subheadline}
-                </motion.p>
+                </SoftFocusText>
 
                 <motion.div
                   initial={reducedMotion ? false : { opacity: 0, y: 14 }}
@@ -1030,9 +1029,12 @@ export function LanyardDesignerPortfolio({
                   </button>
                 </motion.div>
 
-                <p className="mt-10 text-xs opacity-65">
+                <SoftFocusText
+                  key={initialContentReady ? 'hero-hint-ready' : 'hero-hint-loading'}
+                  className="mt-10 text-xs opacity-65"
+                >
                   {content.hero.interactionHint}
-                </p>
+                </SoftFocusText>
               </div>
 
               {/* Right Full-Height Hanging 3D Lanyard Column */}
@@ -1085,12 +1087,15 @@ export function LanyardDesignerPortfolio({
             <div className="mx-auto max-w-[1440px] px-6 md:px-10 lg:px-12">
               <div className="flex flex-col justify-between gap-6 border-b border-black/10 pb-8 md:flex-row md:items-end">
                 <div>
-                  <p className="mb-3 font-mono text-xs tabular-nums opacity-65">
+                  <SoftFocusText className="mb-3 font-mono text-xs tabular-nums opacity-65">
                     {content.work.kicker}
-                  </p>
-                  <h2 className="font-display text-[clamp(2.2rem,4.6vw,4.2rem)] font-extrabold leading-[0.96] tracking-[-0.04em]">
+                  </SoftFocusText>
+                  <SkewInHeading
+                    tag="h2"
+                    className="font-display text-[clamp(2.2rem,4.6vw,4.2rem)] font-extrabold leading-[0.96] tracking-[-0.04em]"
+                  >
                     {content.work.heading}
-                  </h2>
+                  </SkewInHeading>
                 </div>
 
                 {/* Primary Media Switcher */}
@@ -1206,27 +1211,21 @@ export function LanyardDesignerPortfolio({
 
                           <div className="mt-4 flex items-baseline justify-between gap-4">
                             <div className="min-w-0">
-                              <p className="text-xs opacity-65">
-                                <span className="font-mono tabular-nums">{project.number}</span>
-                                <span className="mx-2" aria-hidden="true">·</span>
-                                <span className="capitalize">
-                                  {project.category.toLowerCase()}
-                                </span>
-                                <span className="mx-2" aria-hidden="true">·</span>
-                                <span className="font-mono tabular-nums">{project.year}</span>
-                              </p>
+                              <SoftFocusText className="text-xs opacity-65">
+                                {`${project.number} · ${project.category.charAt(0).toUpperCase()}${project.category.slice(1).toLowerCase()} · ${project.year}`}
+                              </SoftFocusText>
                               <h3 className="mt-1.5 font-display text-xl font-bold tracking-tight md:text-2xl">
                                 <button
                                   type="button"
                                   onClick={() => handleOpenProject(project)}
                                   className="text-left transition-opacity hover:opacity-70"
                                 >
-                                  {project.title}
+                                  <SkewInHeading tag="span">{project.title}</SkewInHeading>
                                 </button>
                               </h3>
-                              <p className="mt-1 max-w-xl text-sm leading-relaxed opacity-75">
+                              <SoftFocusText className="mt-1 max-w-xl text-sm leading-relaxed opacity-75">
                                 {project.shortDescription}
-                              </p>
+                              </SoftFocusText>
                             </div>
                             <button
                               type="button"
@@ -1262,16 +1261,12 @@ export function LanyardDesignerPortfolio({
                           />
                         </div>
                       </button>
-                      <p className="mt-3 text-xs opacity-65">
-                        <span className="capitalize">{photo.genre.toLowerCase()}</span>
-                        <span className="mx-2" aria-hidden="true">·</span>
-                        <span className="font-mono tabular-nums">{photo.year}</span>
-                        <span className="mx-2" aria-hidden="true">·</span>
-                        <span className="font-mono tabular-nums">{photo.settings}</span>
-                      </p>
-                      <h3 className="mt-1 font-display text-lg font-bold">
+                      <SoftFocusText className="mt-3 text-xs opacity-65">
+                        {`${photo.genre.charAt(0).toUpperCase()}${photo.genre.slice(1).toLowerCase()} · ${photo.year} · ${photo.settings}`}
+                      </SoftFocusText>
+                      <SkewInHeading tag="h3" className="mt-1 font-display text-lg font-bold">
                         {photo.title}
-                      </h3>
+                      </SkewInHeading>
                     </article>
                   ))}
                 </div>
@@ -1304,17 +1299,15 @@ export function LanyardDesignerPortfolio({
                           </span>
                         </div>
                       </button>
-                      <p className="mt-3 text-xs opacity-65">
-                        <span className="font-mono tabular-nums">{video.duration}</span>
-                        <span className="mx-2" aria-hidden="true">·</span>
-                        <span>{video.year}</span>
-                        <span className="mx-2" aria-hidden="true">·</span>
-                        <span>{video.aspect}</span>
-                      </p>
-                      <h3 className="mt-1 font-display text-xl font-bold">
+                      <SoftFocusText className="mt-3 text-xs opacity-65">
+                        {`${video.duration} · ${video.year} · ${video.aspect}`}
+                      </SoftFocusText>
+                      <SkewInHeading tag="h3" className="mt-1 font-display text-xl font-bold">
                         {video.title}
-                      </h3>
-                      <p className="mt-1 text-sm opacity-75">{video.description}</p>
+                      </SkewInHeading>
+                      <SoftFocusText className="mt-1 text-sm opacity-75">
+                        {video.description}
+                      </SoftFocusText>
                     </article>
                   ))}
                 </div>
@@ -1329,9 +1322,9 @@ export function LanyardDesignerPortfolio({
           >
             <div className="mx-auto max-w-[1440px] px-6 md:px-10 lg:px-12">
               <div className="flex flex-col gap-6 md:flex-row md:items-center md:justify-between">
-                <p className="shrink-0 text-xs font-medium opacity-65">
+                <SoftFocusText className="shrink-0 text-xs font-medium opacity-65">
                   {content.clientsLabel}
-                </p>
+                </SoftFocusText>
                 <div className="flex flex-wrap items-center gap-x-8 gap-y-3 md:justify-end">
                   {content.clients.map((name, i) => (
                     <span
@@ -1355,26 +1348,36 @@ export function LanyardDesignerPortfolio({
             <div className="mx-auto max-w-[1440px] px-6 md:px-10 lg:px-12">
               <div className="grid grid-cols-1 items-stretch gap-10 lg:grid-cols-12 lg:gap-16">
                 <div className="lg:col-span-5">
-                  <div className="h-full overflow-hidden rounded-2xl bg-[#E4E4DE]">
-                    <SafeImage
-                      src={content.profile.portrait}
-                      alt={`Foto profil ${content.profile.fullName}`}
-                      className="aspect-[3/4] h-full w-full object-cover object-top lg:aspect-auto"
+                  <div className="mx-auto aspect-[5/7] w-full max-w-[460px] overflow-hidden rounded-2xl bg-[#05050b] lg:mx-0 lg:aspect-auto lg:h-full lg:min-h-[540px] lg:max-w-none">
+                    <HoloCardView
+                      portraitSrc={content.profile.portrait}
+                      eyebrow={content.lanyard.badgeLabel || 'VISUAL CREATIVE'}
+                      title="MUHAMMAD NURUL MU TASHIM"
+                      subtitle={content.profile.role}
+                      number={
+                        content.lanyard.badgeYear
+                          ? `No. ${content.lanyard.badgeYear}`
+                          : 'No. 2026'
+                      }
+                      ariaLabel="Foto profil holografik MUHAMMAD NURUL MU TASHIM"
                     />
                   </div>
                 </div>
 
                 <div className="flex flex-col justify-between lg:col-span-7">
                   <div>
-                    <p className="mb-3 font-mono text-xs tabular-nums opacity-65">
+                    <SoftFocusText className="mb-3 font-mono text-xs tabular-nums opacity-65">
                       {content.about.kicker}
-                    </p>
-                    <h2 className="font-display text-[clamp(2rem,4.2vw,3.7rem)] font-extrabold leading-[1.02] tracking-[-0.035em]">
+                    </SoftFocusText>
+                    <SkewInHeading
+                      tag="h2"
+                      className="font-display text-[clamp(2rem,4.2vw,3.7rem)] font-extrabold leading-[1.02] tracking-[-0.035em]"
+                    >
                       {content.about.heading}
-                    </h2>
+                    </SkewInHeading>
                     <div className="mt-6 max-w-xl space-y-4 text-base leading-relaxed opacity-80">
                       {content.about.paragraphs.map((para, idx) => (
-                        <p key={idx}>{para}</p>
+                        <SoftFocusText key={idx}>{para}</SoftFocusText>
                       ))}
                     </div>
                   </div>
@@ -1406,25 +1409,29 @@ export function LanyardDesignerPortfolio({
 
               {/* Experience Timeline Rows */}
               <div className="mt-20 border-t border-black/10 pt-12">
-                <p className="mb-8 font-mono text-xs tabular-nums opacity-65">
+                <SoftFocusText className="mb-8 font-mono text-xs tabular-nums opacity-65">
                   {content.about.experienceKicker}
-                </p>
+                </SoftFocusText>
                 <div className="divide-y divide-black/10 border-y border-black/10">
                   {content.experienceList.map((exp) => (
                     <div
                       key={exp.id}
                       className="grid grid-cols-1 gap-3 py-6 md:grid-cols-12 md:items-baseline md:gap-6"
                     >
-                      <p className="font-mono text-xs tabular-nums opacity-65 md:col-span-3">
+                      <SoftFocusText className="font-mono text-xs tabular-nums opacity-65 md:col-span-3">
                         {exp.period}
-                      </p>
+                      </SoftFocusText>
                       <div className="md:col-span-4">
-                        <h3 className="font-display text-lg font-bold">{exp.role}</h3>
-                        <p className="mt-0.5 text-sm opacity-75">{exp.organization}</p>
+                        <SkewInHeading tag="h3" className="font-display text-lg font-bold">
+                          {exp.role}
+                        </SkewInHeading>
+                        <SoftFocusText className="mt-0.5 text-sm opacity-75">
+                          {exp.organization}
+                        </SoftFocusText>
                       </div>
-                      <p className="text-sm leading-relaxed opacity-80 md:col-span-5">
+                      <SoftFocusText className="text-sm leading-relaxed opacity-80 md:col-span-5">
                         {exp.description}
-                      </p>
+                      </SoftFocusText>
                     </div>
                   ))}
                 </div>
@@ -1441,15 +1448,18 @@ export function LanyardDesignerPortfolio({
             <div className="mx-auto max-w-[1440px] px-6 md:px-10 lg:px-12">
               <div className="grid grid-cols-1 gap-10 lg:grid-cols-12">
                 <div className="lg:col-span-4">
-                  <p className="mb-3 font-mono text-xs tabular-nums opacity-65">
+                  <SoftFocusText className="mb-3 font-mono text-xs tabular-nums opacity-65">
                     {content.services.kicker}
-                  </p>
-                  <h2 className="font-display text-[clamp(2rem,4vw,3.5rem)] font-extrabold leading-[1.0] tracking-[-0.035em]">
+                  </SoftFocusText>
+                  <SkewInHeading
+                    tag="h2"
+                    className="font-display text-[clamp(2rem,4vw,3.5rem)] font-extrabold leading-[1.0] tracking-[-0.035em]"
+                  >
                     {content.services.heading}
-                  </h2>
-                  <p className="mt-4 max-w-xs text-sm leading-relaxed opacity-75">
+                  </SkewInHeading>
+                  <SoftFocusText className="mt-4 max-w-xs text-sm leading-relaxed opacity-75">
                     {content.services.description}
-                  </p>
+                  </SoftFocusText>
                 </div>
 
                 <div className="border-t border-black/10 lg:col-span-8">
@@ -1495,12 +1505,12 @@ export function LanyardDesignerPortfolio({
                               className="overflow-hidden"
                             >
                               <div className="pb-7 pl-9 md:pl-12">
-                                <p className="max-w-xl text-sm leading-relaxed opacity-80 md:text-base">
+                                <SoftFocusText className="max-w-xl text-sm leading-relaxed opacity-80 md:text-base">
                                   {service.description}
-                                </p>
-                                <p className="mt-3 text-xs opacity-65">
+                                </SoftFocusText>
+                                <SoftFocusText className="mt-3 text-xs opacity-65">
                                   {service.deliverables}
-                                </p>
+                                </SoftFocusText>
                               </div>
                             </motion.div>
                           )}
@@ -1522,16 +1532,19 @@ export function LanyardDesignerPortfolio({
             <div className="mx-auto max-w-[1440px] px-6 md:px-10 lg:px-12">
               <div className="flex flex-col justify-between gap-4 pb-8 md:flex-row md:items-end">
                 <div>
-                  <p className="mb-3 font-mono text-xs tabular-nums opacity-65">
+                  <SoftFocusText className="mb-3 font-mono text-xs tabular-nums opacity-65">
                     {content.process.kicker}
-                  </p>
-                  <h2 className="font-display text-[clamp(2rem,4vw,3.5rem)] font-extrabold leading-[1.0] tracking-[-0.035em]">
+                  </SoftFocusText>
+                  <SkewInHeading
+                    tag="h2"
+                    className="font-display text-[clamp(2rem,4vw,3.5rem)] font-extrabold leading-[1.0] tracking-[-0.035em]"
+                  >
                     {content.process.heading}
-                  </h2>
+                  </SkewInHeading>
                 </div>
-                <p className="max-w-sm text-sm opacity-75">
+                <SoftFocusText className="max-w-sm text-sm opacity-75">
                   {content.process.description}
-                </p>
+                </SoftFocusText>
               </div>
 
               <div className="relative overflow-hidden rounded-2xl bg-[#111113]">
@@ -1624,12 +1637,15 @@ export function LanyardDesignerPortfolio({
             className="border-t border-black/10 py-20 md:py-28"
           >
             <div className="mx-auto max-w-[1440px] px-6 md:px-10 lg:px-12">
-              <p className="mb-3 font-mono text-xs tabular-nums opacity-65">
+              <SoftFocusText className="mb-3 font-mono text-xs tabular-nums opacity-65">
                 {content.values.kicker}
-              </p>
-              <h2 className="max-w-2xl font-display text-[clamp(2rem,4.2vw,3.8rem)] font-extrabold leading-[1.0] tracking-[-0.035em]">
+              </SoftFocusText>
+              <SkewInHeading
+                tag="h2"
+                className="max-w-2xl font-display text-[clamp(2rem,4.2vw,3.8rem)] font-extrabold leading-[1.0] tracking-[-0.035em]"
+              >
                 {content.values.heading}
-              </h2>
+              </SkewInHeading>
 
               <div className="mt-12 grid grid-cols-1 gap-x-10 gap-y-10 border-t border-black/10 pt-10 md:grid-cols-2">
                 {content.valuesList.map((val, idx) => (
@@ -1640,14 +1656,14 @@ export function LanyardDesignerPortfolio({
                     >
                       {val.number}
                     </span>
-                    <h3 className="mt-2 font-display text-2xl font-bold tracking-tight">
+                    <SkewInHeading tag="h3" className="mt-2 font-display text-2xl font-bold tracking-tight">
                       {val.title
                         .toLowerCase()
                         .replace(/\b\w/g, (c) => c.toUpperCase())}
-                    </h3>
-                    <p className="mt-2 max-w-md text-sm leading-relaxed opacity-80 md:text-base">
+                    </SkewInHeading>
+                    <SoftFocusText className="mt-2 max-w-md text-sm leading-relaxed opacity-80 md:text-base">
                       {val.description}
-                    </p>
+                    </SoftFocusText>
                   </div>
                 ))}
               </div>
@@ -1676,18 +1692,21 @@ export function LanyardDesignerPortfolio({
             <div className="mx-auto max-w-[1440px] px-6 py-20 md:px-10 md:py-28 lg:px-12">
               <div className="grid grid-cols-1 gap-14 lg:grid-cols-12">
                 <div className="lg:col-span-6">
-                  <p
+                  <SoftFocusText
                     className="mb-4 font-mono text-xs tabular-nums"
                     style={{ color: content.accentColor }}
                   >
                     {content.contact.kicker}
-                  </p>
-                  <h2 className="font-display text-[clamp(2.4rem,5.2vw,4.6rem)] font-extrabold leading-[0.95] tracking-[-0.04em]">
+                  </SoftFocusText>
+                  <SkewInHeading
+                    tag="h2"
+                    className="font-display text-[clamp(2.4rem,5.2vw,4.6rem)] font-extrabold leading-[0.95] tracking-[-0.04em]"
+                  >
                     {content.contact.heading}
-                  </h2>
-                  <p className="mt-6 max-w-md text-base leading-relaxed text-white/70">
+                  </SkewInHeading>
+                  <SoftFocusText className="mt-6 max-w-md text-base leading-relaxed text-white/70">
                     {content.contact.description}
-                  </p>
+                  </SoftFocusText>
 
                   <div className="mt-10 space-y-5 border-t border-white/15 pt-8">
                     <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1754,12 +1773,12 @@ export function LanyardDesignerPortfolio({
                     noValidate
                     className="rounded-2xl border border-white/15 bg-[#141416] p-6 md:p-8"
                   >
-                    <h3 className="font-display text-2xl font-bold text-white">
+                    <SkewInHeading tag="h3" className="font-display text-2xl font-bold text-white">
                       {content.contact.formTitle}
-                    </h3>
-                    <p className="mt-1 text-sm text-white/60">
+                    </SkewInHeading>
+                    <SoftFocusText className="mt-1 text-sm text-white/60">
                       {content.contact.formSubtitle}
-                    </p>
+                    </SoftFocusText>
 
                     <div className="mt-6 space-y-5">
                       <div>
@@ -1934,13 +1953,9 @@ export function LanyardDesignerPortfolio({
               className="relative max-h-[90vh] w-full max-w-4xl overflow-y-auto rounded-2xl bg-[#FAFAFA] text-[#0B0B0C] shadow-2xl"
             >
               <div className="sticky top-0 z-10 flex items-center justify-between border-b border-[#E5E5DF] bg-[#FAFAFA] px-6 py-4">
-                <p className="text-xs text-[#6B6B65]">
-                  <span className="font-mono tabular-nums">{selectedProject.number}</span>
-                  <span className="mx-2" aria-hidden="true">·</span>
-                  <span className="capitalize">{selectedProject.category.toLowerCase()}</span>
-                  <span className="mx-2" aria-hidden="true">·</span>
-                  <span className="font-mono tabular-nums">{selectedProject.year}</span>
-                </p>
+                <SoftFocusText className="text-xs text-[#6B6B65]">
+                  {`${selectedProject.number} · ${selectedProject.category.charAt(0).toUpperCase()}${selectedProject.category.slice(1).toLowerCase()} · ${selectedProject.year}`}
+                </SoftFocusText>
                 <div className="flex items-center gap-2">
                   {isAdminMode && (
                     <button
@@ -1969,10 +1984,15 @@ export function LanyardDesignerPortfolio({
               </div>
 
               <div className="p-6 md:p-8">
-                <h2 className="font-display text-3xl font-extrabold tracking-tight md:text-4xl">
+                <SkewInHeading
+                  tag="h2"
+                  className="font-display text-3xl font-extrabold tracking-tight md:text-4xl"
+                >
                   {selectedProject.title}
-                </h2>
-                <p className="mt-1 text-sm text-[#595954]">{selectedProject.client}</p>
+                </SkewInHeading>
+                <SoftFocusText className="mt-1 text-sm text-[#595954]">
+                  {selectedProject.client}
+                </SoftFocusText>
 
                 <div className="mt-6 overflow-hidden rounded-xl bg-[#EAEAE4]">
                   <SafeImage
@@ -1988,9 +2008,9 @@ export function LanyardDesignerPortfolio({
                 </div>
                 {selectedProject.gallery.length > 1 && (
                   <div className="mt-3 flex items-center justify-between gap-4">
-                    <p className="text-xs text-[#595954]">
+                    <SoftFocusText className="text-xs text-[#595954]">
                       {selectedProject.gallery[galleryIdx]?.caption}
-                    </p>
+                    </SoftFocusText>
                     <div className="flex shrink-0 items-center gap-1.5">
                       <button
                         type="button"
@@ -2022,28 +2042,28 @@ export function LanyardDesignerPortfolio({
 
                 <div className="mt-8 grid grid-cols-1 gap-6 border-t border-[#E5E5DF] pt-6 md:grid-cols-2">
                   <div>
-                    <h3 className="text-xs font-semibold text-[#6B6B65]">Overview</h3>
-                    <p className="mt-2 text-sm leading-relaxed text-[#3F3F3B]">
+                    <SkewInHeading tag="h3" className="text-xs font-semibold text-[#6B6B65]">Overview</SkewInHeading>
+                    <SoftFocusText className="mt-2 text-sm leading-relaxed text-[#3F3F3B]">
                       {selectedProject.overview}
-                    </p>
+                    </SoftFocusText>
                   </div>
                   <div>
-                    <h3 className="text-xs font-semibold text-[#6B6B65]">Concept</h3>
-                    <p className="mt-2 text-sm leading-relaxed text-[#3F3F3B]">
+                    <SkewInHeading tag="h3" className="text-xs font-semibold text-[#6B6B65]">Concept</SkewInHeading>
+                    <SoftFocusText className="mt-2 text-sm leading-relaxed text-[#3F3F3B]">
                       {selectedProject.concept}
-                    </p>
+                    </SoftFocusText>
                   </div>
                   <div>
-                    <h3 className="text-xs font-semibold text-[#6B6B65]">Process</h3>
-                    <p className="mt-2 text-sm leading-relaxed text-[#3F3F3B]">
+                    <SkewInHeading tag="h3" className="text-xs font-semibold text-[#6B6B65]">Process</SkewInHeading>
+                    <SoftFocusText className="mt-2 text-sm leading-relaxed text-[#3F3F3B]">
                       {selectedProject.editingProcess}
-                    </p>
+                    </SoftFocusText>
                   </div>
                   <div>
-                    <h3 className="text-xs font-semibold text-[#6B6B65]">Deliverables</h3>
-                    <p className="mt-2 text-sm text-[#3F3F3B]">
+                    <SkewInHeading tag="h3" className="text-xs font-semibold text-[#6B6B65]">Deliverables</SkewInHeading>
+                    <SoftFocusText className="mt-2 text-sm text-[#3F3F3B]">
                       {selectedProject.deliverables.join(' · ')}
-                    </p>
+                    </SoftFocusText>
                   </div>
                 </div>
 
@@ -2119,10 +2139,12 @@ export function LanyardDesignerPortfolio({
               />
               <div className="mt-4 flex w-full items-center justify-between gap-6">
                 <div>
-                  <h3 className="font-display text-lg font-bold">{activePhoto.title}</h3>
-                  <p className="font-mono text-xs text-white/65">
-                    {activePhoto.camera} · {activePhoto.settings}
-                  </p>
+                  <SkewInHeading tag="h3" className="font-display text-lg font-bold">
+                    {activePhoto.title}
+                  </SkewInHeading>
+                  <SoftFocusText className="font-mono text-xs text-white/65">
+                    {`${activePhoto.camera} · ${activePhoto.settings}`}
+                  </SoftFocusText>
                 </div>
                 {content.photos.length > 1 && (
                   <div className="flex items-center gap-2">
@@ -2195,12 +2217,12 @@ export function LanyardDesignerPortfolio({
               </div>
               <div className="flex items-center justify-between gap-4 p-5">
                 <div className="min-w-0">
-                  <h3 className="truncate font-display text-lg font-bold">
+                  <SkewInHeading tag="h3" className="font-display text-lg font-bold">
                     {activeVideo.title}
-                  </h3>
-                  <p className="text-xs text-white/60">
-                    {activeVideo.role} · {activeVideo.duration}
-                  </p>
+                  </SkewInHeading>
+                  <SoftFocusText className="text-xs text-white/60">
+                    {`${activeVideo.role} · ${activeVideo.duration}`}
+                  </SoftFocusText>
                 </div>
                 <button
                   type="button"

@@ -60,6 +60,8 @@ import {
 } from '../utils/portfolioHelpers';
 import { Lanyard3D } from './Lanyard3D';
 import { SafeImage } from './SafeImage';
+import { SkewInHeading } from './SkewInHeading';
+import { SoftFocusText } from './SoftFocusText';
 
 interface EditableTextProps {
   value: string;
@@ -905,18 +907,27 @@ export function LiveEditablePortfolio({
                 isCompact || isTablet ? 'order-2 pb-6' : 'order-1 col-span-6 py-12'
               }`}
             >
-              <p
-                style={{ color: getSecStyle('hero').textColor.trim() ? getSecAccent('hero') : getSecMuted('hero') }}
-                className="mb-4 font-mono text-[11px] tracking-wide"
-              >
-                <EditableText
-                  value={hero.tagline}
-                  editable={inlineEditable}
-                  onCommit={(tagline) =>
-                    onUpdateState?.((p) => ({ ...p, hero: { ...p.hero, tagline } }))
-                  }
-                />
-              </p>
+              {inlineEditable ? (
+                <p
+                  style={{ color: getSecStyle('hero').textColor.trim() ? getSecAccent('hero') : getSecMuted('hero') }}
+                  className="mb-4 font-mono text-[11px] tracking-wide"
+                >
+                  <EditableText
+                    value={hero.tagline}
+                    editable={inlineEditable}
+                    onCommit={(tagline) =>
+                      onUpdateState?.((p) => ({ ...p, hero: { ...p.hero, tagline } }))
+                    }
+                  />
+                </p>
+              ) : (
+                <SoftFocusText
+                  style={{ color: getSecStyle('hero').textColor.trim() ? getSecAccent('hero') : getSecMuted('hero') }}
+                  className="mb-4 font-mono text-[11px] tracking-wide"
+                >
+                  {hero.tagline}
+                </SoftFocusText>
+              )}
 
               <h1
                 style={{
@@ -927,37 +938,59 @@ export function LiveEditablePortfolio({
                 }}
                 className="font-extrabold leading-[0.94]"
               >
-                <EditableText
-                  value={hero.headlineLine1}
-                  editable={inlineEditable}
-                  className="block"
-                  onCommit={(headlineLine1) =>
-                    onUpdateState?.((p) => ({ ...p, hero: { ...p.hero, headlineLine1 } }))
-                  }
-                />
-                <EditableText
-                  value={hero.headlineLine2}
-                  editable={inlineEditable}
-                  className="block"
-                  onCommit={(headlineLine2) =>
-                    onUpdateState?.((p) => ({ ...p, hero: { ...p.hero, headlineLine2 } }))
-                  }
-                />
+                {inlineEditable ? (
+                  <>
+                    <EditableText
+                      value={hero.headlineLine1}
+                      editable={inlineEditable}
+                      className="block"
+                      onCommit={(headlineLine1) =>
+                        onUpdateState?.((p) => ({ ...p, hero: { ...p.hero, headlineLine1 } }))
+                      }
+                    />
+                    <EditableText
+                      value={hero.headlineLine2}
+                      editable={inlineEditable}
+                      className="block"
+                      onCommit={(headlineLine2) =>
+                        onUpdateState?.((p) => ({ ...p, hero: { ...p.hero, headlineLine2 } }))
+                      }
+                    />
+                  </>
+                ) : (
+                  <>
+                    <span className="block">
+                      <SkewInHeading tag="span">{hero.headlineLine1}</SkewInHeading>
+                    </span>
+                    <span className="block">
+                      <SkewInHeading tag="span">{hero.headlineLine2}</SkewInHeading>
+                    </span>
+                  </>
+                )}
               </h1>
 
-              <p
-                style={{ color: getSecMuted('hero') }}
-                className="mt-5 max-w-md text-sm leading-relaxed md:text-base"
-              >
-                <EditableText
-                  value={hero.subheadline}
-                  editable={inlineEditable}
-                  multiline
-                  onCommit={(subheadline) =>
-                    onUpdateState?.((p) => ({ ...p, hero: { ...p.hero, subheadline } }))
-                  }
-                />
-              </p>
+              {inlineEditable ? (
+                <p
+                  style={{ color: getSecMuted('hero') }}
+                  className="mt-5 max-w-md text-sm leading-relaxed md:text-base"
+                >
+                  <EditableText
+                    value={hero.subheadline}
+                    editable={inlineEditable}
+                    multiline
+                    onCommit={(subheadline) =>
+                      onUpdateState?.((p) => ({ ...p, hero: { ...p.hero, subheadline } }))
+                    }
+                  />
+                </p>
+              ) : (
+                <SoftFocusText
+                  style={{ color: getSecMuted('hero') }}
+                  className="mt-5 max-w-md text-sm leading-relaxed md:text-base"
+                >
+                  {hero.subheadline}
+                </SoftFocusText>
+              )}
 
               <div className="mt-7 flex flex-wrap items-center gap-4">
                 <button
@@ -1005,16 +1038,22 @@ export function LiveEditablePortfolio({
                 </button>
               </div>
 
-              <p style={{ color: getSecMuted('hero') }} className="mt-8 font-mono text-[10px]">
-                <EditableText
-                  value={hero.hintText}
-                  editable={inlineEditable}
-                  multiline
-                  onCommit={(hintText) =>
-                    onUpdateState?.((p) => ({ ...p, hero: { ...p.hero, hintText } }))
-                  }
-                />
-              </p>
+              {inlineEditable ? (
+                <p style={{ color: getSecMuted('hero') }} className="mt-8 font-mono text-[10px]">
+                  <EditableText
+                    value={hero.hintText}
+                    editable={inlineEditable}
+                    multiline
+                    onCommit={(hintText) =>
+                      onUpdateState?.((p) => ({ ...p, hero: { ...p.hero, hintText } }))
+                    }
+                  />
+                </p>
+              ) : (
+                <SoftFocusText style={{ color: getSecMuted('hero') }} className="mt-8 font-mono text-[10px]">
+                  {hero.hintText}
+                </SoftFocusText>
+              )}
             </div>
 
             <div
@@ -1119,38 +1158,52 @@ export function LiveEditablePortfolio({
             </div>
             <div className={`flex flex-col justify-between ${isCompact ? '' : 'lg:col-span-7'}`}>
               <div>
-                <p style={{ color: theme.muted }} className="mb-3 font-mono text-xs">
+                <SoftFocusText style={{ color: theme.muted }} className="mb-3 font-mono text-xs">
                   01. Tentang Kreator
-                </p>
-                <h2
-                  style={getSecHeadingStyle('about', headlineStyle)}
-                  className="text-3xl font-extrabold leading-[1.02] md:text-5xl"
-                >
-                  <EditableText
-                    value={profile.aboutHeading}
-                    editable={inlineEditable}
-                    onCommit={(aboutHeading) =>
-                      onUpdateState?.((p) => ({ ...p, profile: { ...p.profile, aboutHeading } }))
-                    }
-                  />
-                </h2>
+                </SoftFocusText>
+                {inlineEditable ? (
+                  <h2
+                    style={getSecHeadingStyle('about', headlineStyle)}
+                    className="text-3xl font-extrabold leading-[1.02] md:text-5xl"
+                  >
+                    <EditableText
+                      value={profile.aboutHeading}
+                      editable={inlineEditable}
+                      onCommit={(aboutHeading) =>
+                        onUpdateState?.((p) => ({ ...p, profile: { ...p.profile, aboutHeading } }))
+                      }
+                    />
+                  </h2>
+                ) : (
+                  <SkewInHeading
+                    tag="h2"
+                    style={getSecHeadingStyle('about', headlineStyle)}
+                    className="text-3xl font-extrabold leading-[1.02] md:text-5xl"
+                  >
+                    {profile.aboutHeading}
+                  </SkewInHeading>
+                )}
                 <div style={{ color: theme.muted }} className="mt-6 max-w-xl space-y-4 text-sm leading-relaxed md:text-base">
-                  {profile.aboutParagraphs.map((para, idx) => (
-                    <p key={idx}>
-                      <EditableText
-                        value={para}
-                        editable={inlineEditable}
-                        multiline
-                        onCommit={(val) =>
-                          onUpdateState?.((prev) => {
-                            const next = [...prev.profile.aboutParagraphs];
-                            next[idx] = val;
-                            return { ...prev, profile: { ...prev.profile, aboutParagraphs: next } };
-                          })
-                        }
-                      />
-                    </p>
-                  ))}
+                  {profile.aboutParagraphs.map((para, idx) =>
+                    inlineEditable ? (
+                      <p key={idx}>
+                        <EditableText
+                          value={para}
+                          editable={inlineEditable}
+                          multiline
+                          onCommit={(val) =>
+                            onUpdateState?.((prev) => {
+                              const next = [...prev.profile.aboutParagraphs];
+                              next[idx] = val;
+                              return { ...prev, profile: { ...prev.profile, aboutParagraphs: next } };
+                            })
+                          }
+                        />
+                      </p>
+                    ) : (
+                      <SoftFocusText key={idx}>{para}</SoftFocusText>
+                    )
+                  )}
                 </div>
               </div>
               <dl
@@ -1204,19 +1257,20 @@ export function LiveEditablePortfolio({
               className="flex flex-col justify-between gap-4 border-b pb-8 md:flex-row md:items-end"
             >
               <div>
-                <p style={{ color: theme.muted }} className="mb-2 font-mono text-xs">
+                <SoftFocusText style={{ color: theme.muted }} className="mb-2 font-mono text-xs">
                   02. Portofolio Pilihan
-                </p>
-                <h2
+                </SoftFocusText>
+                <SkewInHeading
+                  tag="h2"
                   style={getSecHeadingStyle('work', headlineStyle)}
                   className="text-4xl font-extrabold leading-[0.96] md:text-6xl"
                 >
                   Selected Works
-                </h2>
+                </SkewInHeading>
               </div>
-              <p style={{ color: theme.muted }} className="max-w-xs text-xs leading-relaxed md:text-sm">
+              <SoftFocusText style={{ color: theme.muted }} className="max-w-xs text-xs leading-relaxed md:text-sm">
                 Pilihan karya dari berbagai eksplorasi visual dan proses kreatif.
-              </p>
+              </SoftFocusText>
             </div>
 
             <div className="mt-6 flex items-center gap-2 overflow-x-auto pb-2">
@@ -1304,18 +1358,19 @@ export function LiveEditablePortfolio({
                       className="mt-4 flex flex-col justify-between gap-2 border-b pb-4 sm:flex-row sm:items-end"
                     >
                       <div>
-                        <p style={{ color: theme.muted }} className="font-mono text-[10px]">
-                          {project.number} / {project.category} · {project.year}
-                        </p>
-                        <h3
+                        <SoftFocusText style={{ color: theme.muted }} className="font-mono text-[10px]">
+                          {`${project.number} / ${project.category} · ${project.year}`}
+                        </SoftFocusText>
+                        <SkewInHeading
+                          tag="h3"
                           style={{ fontFamily: theme.headingFont }}
                           className="mt-1 text-xl font-bold md:text-2xl"
                         >
                           {project.title}
-                        </h3>
-                        <p style={{ color: theme.muted }} className="mt-1 text-xs leading-relaxed">
+                        </SkewInHeading>
+                        <SoftFocusText style={{ color: theme.muted }} className="mt-1 text-xs leading-relaxed">
                           {project.shortDescription}
-                        </p>
+                        </SoftFocusText>
                       </div>
                       <button
                         type="button"
@@ -1356,15 +1411,16 @@ export function LiveEditablePortfolio({
           {selectBadge('photography', 'Photography')}
           <div style={getContainerStyle()} className="mx-auto max-w-[1440px]">
             <div style={{ borderColor: theme.border }} className="border-b pb-8">
-              <p style={{ color: getSecStyle('photography').accentColor.trim() || theme.muted }} className="mb-2 font-mono text-xs">
+              <SoftFocusText style={{ color: getSecStyle('photography').accentColor.trim() || theme.muted }} className="mb-2 font-mono text-xs">
                 03. Arsip Fotografi
-              </p>
-              <h2
+              </SoftFocusText>
+              <SkewInHeading
+                tag="h2"
                 style={getSecHeadingStyle('photography', headlineStyle)}
                 className="text-4xl font-extrabold md:text-5xl"
               >
                 Capturing Moments.
-              </h2>
+              </SkewInHeading>
             </div>
             <div
               className={`mt-10 gap-5 ${
@@ -1424,10 +1480,11 @@ export function LiveEditablePortfolio({
           {selectBadge('videography', 'Videography')}
           <div style={getContainerStyle()} className="mx-auto max-w-[1440px]">
             <div className="border-b border-white/15 pb-8">
-              <p style={{ color: getSecAccent('videography') }} className="mb-2 font-mono text-xs">
+              <SoftFocusText style={{ color: getSecAccent('videography') }} className="mb-2 font-mono text-xs">
                 04. Sinematografi &amp; Video
-              </p>
-              <h2
+              </SoftFocusText>
+              <SkewInHeading
+                tag="h2"
                 style={getSecHeadingStyle('videography', {
                   fontFamily: theme.headingFont,
                   letterSpacing: `${theme.headingTracking}em`,
@@ -1435,7 +1492,7 @@ export function LiveEditablePortfolio({
                 className="text-4xl font-extrabold md:text-5xl"
               >
                 Every Frame Tells a Story.
-              </h2>
+              </SkewInHeading>
             </div>
             <div
               className={`mt-10 grid gap-6 ${
@@ -1490,10 +1547,12 @@ export function LiveEditablePortfolio({
                     </div>
                     <div className="absolute bottom-4 left-4 right-4 flex items-end justify-between gap-2">
                       <div>
-                        <p style={{ color: theme.accent }} className="font-mono text-[10px]">
-                          {video.aspect} · {video.category}
-                        </p>
-                        <h3 className="text-lg font-bold text-[#F5F5F2]">{video.title}</h3>
+                        <SoftFocusText style={{ color: theme.accent }} className="font-mono text-[10px]">
+                          {`${video.aspect} · ${video.category}`}
+                        </SoftFocusText>
+                        <SkewInHeading tag="h3" className="text-lg font-bold text-[#F5F5F2]">
+                          {video.title}
+                        </SkewInHeading>
                       </div>
                       <span className="font-mono text-[11px] tabular-nums">{video.duration}</span>
                     </div>
@@ -1518,15 +1577,16 @@ export function LiveEditablePortfolio({
           {renderFuturisticFx('services')}
           {selectBadge('services', 'Services')}
           <div style={getContainerStyle()} className="mx-auto max-w-[1440px]">
-            <p style={{ color: getSecStyle('services').accentColor.trim() || theme.muted }} className="mb-2 font-mono text-xs">
+            <SoftFocusText style={{ color: getSecStyle('services').accentColor.trim() || theme.muted }} className="mb-2 font-mono text-xs">
               05. Layanan Kreatif
-            </p>
-            <h2
+            </SoftFocusText>
+            <SkewInHeading
+              tag="h2"
               style={getSecHeadingStyle('services', headlineStyle)}
               className="mb-8 text-4xl font-extrabold md:text-5xl"
             >
               Creative Services
-            </h2>
+            </SkewInHeading>
             <div style={{ borderColor: theme.ink }} className="border-t">
               {state.services.map((s, idx) => {
                 const open = openServiceIdx === idx;
@@ -1575,15 +1635,15 @@ export function LiveEditablePortfolio({
                     </button>
                     {open && (
                       <div className="grid grid-cols-1 gap-4 pb-6 md:grid-cols-12">
-                        <p
+                        <SoftFocusText
                           style={{ color: theme.muted }}
                           className="text-sm leading-relaxed md:col-start-2 md:col-span-6"
                         >
                           {s.description}
-                        </p>
-                        <p className="text-xs font-semibold md:col-span-5 md:text-right">
+                        </SoftFocusText>
+                        <SoftFocusText className="text-xs font-semibold md:col-span-5 md:justify-end">
                           {s.deliverables}
-                        </p>
+                        </SoftFocusText>
                       </div>
                     )}
                   </div>
@@ -1607,15 +1667,16 @@ export function LiveEditablePortfolio({
           {renderFuturisticFx('experience')}
           {selectBadge('experience', 'Experience')}
           <div style={getContainerStyle()} className="mx-auto max-w-[1440px]">
-            <p style={{ color: getSecStyle('experience').accentColor.trim() || theme.muted }} className="mb-2 font-mono text-xs">
+            <SoftFocusText style={{ color: getSecStyle('experience').accentColor.trim() || theme.muted }} className="mb-2 font-mono text-xs">
               06. Organisasi &amp; Kontribusi
-            </p>
-            <h2
+            </SoftFocusText>
+            <SkewInHeading
+              tag="h2"
               style={getSecHeadingStyle('experience', headlineStyle)}
               className="mb-10 text-4xl font-extrabold md:text-5xl"
             >
               Experience &amp; Contribution
-            </h2>
+            </SkewInHeading>
             <div className="space-y-10">
               {state.experience.map((item, idx) => (
                 <motion.article
@@ -1625,21 +1686,22 @@ export function LiveEditablePortfolio({
                   className="grid grid-cols-1 gap-5 border-b pb-10 md:grid-cols-12"
                 >
                   <div className="md:col-span-3">
-                    <p className="font-mono text-xs font-semibold tabular-nums">{item.period}</p>
-                    <p style={{ color: theme.muted }} className="mt-1 font-mono text-[11px]">
+                    <SoftFocusText className="font-mono text-xs font-semibold tabular-nums">{item.period}</SoftFocusText>
+                    <SoftFocusText style={{ color: theme.muted }} className="mt-1 font-mono text-[11px]">
                       {item.role}
-                    </p>
+                    </SoftFocusText>
                   </div>
                   <div className="md:col-span-5">
-                    <h3
+                    <SkewInHeading
+                      tag="h3"
                       style={{ fontFamily: theme.headingFont }}
                       className="text-xl font-bold md:text-2xl"
                     >
                       {item.organization}
-                    </h3>
-                    <p style={{ color: theme.muted }} className="mt-2 text-sm leading-relaxed">
+                    </SkewInHeading>
+                    <SoftFocusText style={{ color: theme.muted }} className="mt-2 text-sm leading-relaxed">
                       {item.description}
-                    </p>
+                    </SoftFocusText>
                   </div>
                   <div className="md:col-span-4">
                     <div style={{ borderRadius: cardRadius }} className="overflow-hidden">
@@ -1671,31 +1733,47 @@ export function LiveEditablePortfolio({
           {renderFuturisticFx('process')}
           {selectBadge('process', 'Editing Process')}
           <div style={getContainerStyle()} className="mx-auto max-w-[1440px]">
-            <p style={{ color: getSecStyle('process').accentColor.trim() || theme.muted }} className="mb-2 font-mono text-xs">
+            <SoftFocusText style={{ color: getSecStyle('process').accentColor.trim() || theme.muted }} className="mb-2 font-mono text-xs">
               07. Proses Kreatif
-            </p>
-            <h2
-              style={getSecHeadingStyle('process', headlineStyle)}
-              className="text-4xl font-extrabold md:text-5xl"
-            >
-              <EditableText
-                value={state.processHeading}
-                editable={inlineEditable}
-                onCommit={(processHeading) =>
-                  onUpdateState?.((p) => ({ ...p, processHeading }))
-                }
-              />
-            </h2>
-            <p style={{ color: theme.muted }} className="mt-3 max-w-lg text-sm">
-              <EditableText
-                value={state.processDescription}
-                editable={inlineEditable}
-                multiline
-                onCommit={(processDescription) =>
-                  onUpdateState?.((p) => ({ ...p, processDescription }))
-                }
-              />
-            </p>
+            </SoftFocusText>
+            {inlineEditable ? (
+              <h2
+                style={getSecHeadingStyle('process', headlineStyle)}
+                className="text-4xl font-extrabold md:text-5xl"
+              >
+                <EditableText
+                  value={state.processHeading}
+                  editable={inlineEditable}
+                  onCommit={(processHeading) =>
+                    onUpdateState?.((p) => ({ ...p, processHeading }))
+                  }
+                />
+              </h2>
+            ) : (
+              <SkewInHeading
+                tag="h2"
+                style={getSecHeadingStyle('process', headlineStyle)}
+                className="text-4xl font-extrabold md:text-5xl"
+              >
+                {state.processHeading}
+              </SkewInHeading>
+            )}
+            {inlineEditable ? (
+              <p style={{ color: theme.muted }} className="mt-3 max-w-lg text-sm">
+                <EditableText
+                  value={state.processDescription}
+                  editable={inlineEditable}
+                  multiline
+                  onCommit={(processDescription) =>
+                    onUpdateState?.((p) => ({ ...p, processDescription }))
+                  }
+                />
+              </p>
+            ) : (
+              <SoftFocusText style={{ color: theme.muted }} className="mt-3 max-w-lg text-sm">
+                {state.processDescription}
+              </SoftFocusText>
+            )}
 
             <div
               style={{ borderRadius: cardRadius }}
@@ -1770,7 +1848,9 @@ export function LiveEditablePortfolio({
                     >
                       {stage.number} · {stage.badgeText}
                     </span>
-                    <h3 className="mt-1.5 text-xs font-bold">{stage.title}</h3>
+                    <SkewInHeading tag="h3" className="mt-1.5 text-xs font-bold">
+                      {stage.title}
+                    </SkewInHeading>
                   </button>
                 );
               })}
@@ -1792,21 +1872,31 @@ export function LiveEditablePortfolio({
           {renderFuturisticFx('values')}
           {selectBadge('values', 'Values')}
           <div style={getContainerStyle()} className="mx-auto max-w-[1440px]">
-            <p style={{ color: getSecStyle('values').accentColor.trim() || theme.muted }} className="mb-2 font-mono text-xs">
+            <SoftFocusText style={{ color: getSecStyle('values').accentColor.trim() || theme.muted }} className="mb-2 font-mono text-xs">
               08. Nilai &amp; Prinsip
-            </p>
-            <h2
-              style={getSecHeadingStyle('values', headlineStyle)}
-              className="mb-10 text-4xl font-extrabold md:text-5xl"
-            >
-              <EditableText
-                value={state.valuesHeading}
-                editable={inlineEditable}
-                onCommit={(valuesHeading) =>
-                  onUpdateState?.((p) => ({ ...p, valuesHeading }))
-                }
-              />
-            </h2>
+            </SoftFocusText>
+            {inlineEditable ? (
+              <h2
+                style={getSecHeadingStyle('values', headlineStyle)}
+                className="mb-10 text-4xl font-extrabold md:text-5xl"
+              >
+                <EditableText
+                  value={state.valuesHeading}
+                  editable={inlineEditable}
+                  onCommit={(valuesHeading) =>
+                    onUpdateState?.((p) => ({ ...p, valuesHeading }))
+                  }
+                />
+              </h2>
+            ) : (
+              <SkewInHeading
+                tag="h2"
+                style={getSecHeadingStyle('values', headlineStyle)}
+                className="mb-10 text-4xl font-extrabold md:text-5xl"
+              >
+                {state.valuesHeading}
+              </SkewInHeading>
+            )}
             <div
               style={{ borderColor: theme.ink }}
               className="grid grid-cols-1 gap-8 border-t pt-8 md:grid-cols-2"
@@ -1821,15 +1911,16 @@ export function LiveEditablePortfolio({
                   <span style={{ color: theme.muted }} className="font-mono text-xs tabular-nums">
                     {v.number}
                   </span>
-                  <h3
+                  <SkewInHeading
+                    tag="h3"
                     style={{ fontFamily: theme.headingFont }}
                     className="mt-2 text-2xl font-extrabold md:text-3xl"
                   >
                     {v.title}
-                  </h3>
-                  <p style={{ color: theme.muted }} className="mt-2 text-sm leading-relaxed">
+                  </SkewInHeading>
+                  <SoftFocusText style={{ color: theme.muted }} className="mt-2 text-sm leading-relaxed">
                     {v.description}
-                  </p>
+                  </SoftFocusText>
                 </motion.div>
               ))}
             </div>
@@ -1878,34 +1969,64 @@ export function LiveEditablePortfolio({
             }`}
           >
             <div className={isCompact ? '' : 'lg:col-span-6'}>
-              <p style={{ color: getSecAccent('contact') }} className="mb-3 font-mono text-xs">
-                09. Kolaborasi &amp; Kontak
-              </p>
-              <h2
-                style={getSecHeadingStyle('contact', {
-                  fontFamily: theme.headingFont,
-                  letterSpacing: `${theme.headingTracking}em`,
-                })}
-                className="text-4xl font-extrabold leading-[0.96] md:text-5xl"
+              <SoftFocusText
+                style={{ color: getSecAccent('contact') }}
+                className={`mb-3 font-mono text-xs ${
+                  getSecDevice('contact').textAlign === 'center' ? 'justify-center' : ''
+                }`}
               >
-                <EditableText
-                  value={contact.heading}
-                  editable={inlineEditable}
-                  onCommit={(heading) =>
-                    onUpdateState?.((p) => ({ ...p, contact: { ...p.contact, heading } }))
-                  }
-                />
-              </h2>
-              <p className="mt-5 max-w-md text-sm leading-relaxed text-[#B8B8B2]">
-                <EditableText
-                  value={contact.description}
-                  editable={inlineEditable}
-                  multiline
-                  onCommit={(description) =>
-                    onUpdateState?.((p) => ({ ...p, contact: { ...p.contact, description } }))
-                  }
-                />
-              </p>
+                09. Kolaborasi &amp; Kontak
+              </SoftFocusText>
+              {inlineEditable ? (
+                <h2
+                  style={getSecHeadingStyle('contact', {
+                    fontFamily: theme.headingFont,
+                    letterSpacing: `${theme.headingTracking}em`,
+                  })}
+                  className="text-4xl font-extrabold leading-[0.96] md:text-5xl"
+                >
+                  <EditableText
+                    value={contact.heading}
+                    editable={inlineEditable}
+                    onCommit={(heading) =>
+                      onUpdateState?.((p) => ({ ...p, contact: { ...p.contact, heading } }))
+                    }
+                  />
+                </h2>
+              ) : (
+                <SkewInHeading
+                  tag="h2"
+                  style={getSecHeadingStyle('contact', {
+                    fontFamily: theme.headingFont,
+                    letterSpacing: `${theme.headingTracking}em`,
+                  })}
+                  className={`text-4xl font-extrabold leading-[0.96] md:text-5xl ${
+                    getSecDevice('contact').textAlign === 'center' ? 'justify-center' : ''
+                  }`}
+                >
+                  {contact.heading}
+                </SkewInHeading>
+              )}
+              {inlineEditable ? (
+                <p className="mt-5 max-w-md text-sm leading-relaxed text-[#B8B8B2]">
+                  <EditableText
+                    value={contact.description}
+                    editable={inlineEditable}
+                    multiline
+                    onCommit={(description) =>
+                      onUpdateState?.((p) => ({ ...p, contact: { ...p.contact, description } }))
+                    }
+                  />
+                </p>
+              ) : (
+                <SoftFocusText
+                  className={`mt-5 max-w-md text-sm leading-relaxed text-[#B8B8B2] ${
+                    getSecDevice('contact').textAlign === 'center' ? 'justify-center' : ''
+                  }`}
+                >
+                  {contact.description}
+                </SoftFocusText>
+              )}
               <div className="mt-8 space-y-4 border-t border-white/15 pt-6">
                 <div className="flex items-center justify-between gap-3">
                   <EditableText
@@ -2145,12 +2266,12 @@ export function LiveEditablePortfolio({
               </button>
             </div>
             <div className="mx-auto max-w-5xl px-6 py-10">
-              <p style={{ color: theme.muted }} className="font-mono text-xs">
-                {selectedProject.client} · {selectedProject.year}
-              </p>
-              <h3 style={headlineStyle} className="mt-2 text-4xl font-extrabold md:text-6xl">
+              <SoftFocusText style={{ color: theme.muted }} className="font-mono text-xs">
+                {`${selectedProject.client} · ${selectedProject.year}`}
+              </SoftFocusText>
+              <SkewInHeading tag="h3" style={headlineStyle} className="mt-2 text-4xl font-extrabold md:text-6xl">
                 {selectedProject.title}
-              </h3>
+              </SkewInHeading>
               <div
                 style={{ borderRadius: cardRadius, backgroundColor: theme.surface }}
                 className="mt-8 overflow-hidden"
@@ -2166,7 +2287,9 @@ export function LiveEditablePortfolio({
                   }
                 />
               </div>
-              <p className="mt-8 text-base leading-relaxed">{selectedProject.overview}</p>
+              <SoftFocusText className="mt-8 text-base leading-relaxed">
+                {selectedProject.overview}
+              </SoftFocusText>
               <div className="mt-10 flex justify-between border-t pt-6" style={{ borderColor: theme.border }}>
                 <button
                   type="button"
@@ -2248,7 +2371,9 @@ export function LiveEditablePortfolio({
                 <ChevronRight className="h-5 w-5" aria-hidden="true" />
               </button>
             </div>
-            <p className="text-center font-mono text-xs text-white/70">{activePhoto.title}</p>
+            <SoftFocusText className="justify-center font-mono text-xs text-white/70">
+              {activePhoto.title}
+            </SoftFocusText>
           </motion.div>
         )}
       </AnimatePresence>
@@ -2318,7 +2443,9 @@ export function LiveEditablePortfolio({
                 </div>
               </div>
             </div>
-            <p className="font-mono text-xs text-white/60">{activeVideo.description}</p>
+            <SoftFocusText className="font-mono text-xs text-white/60">
+              {activeVideo.description}
+            </SoftFocusText>
           </motion.div>
         )}
       </AnimatePresence>
