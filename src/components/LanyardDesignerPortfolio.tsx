@@ -61,6 +61,7 @@ import {
 import {
   loadCloudPortfolio,
   loadPublicPortfolio,
+  loadPublicPortfolioProgressive,
   publishPublicPortfolio,
   saveCloudPortfolio,
   subscribeCloudPortfolio,
@@ -260,14 +261,29 @@ export function LanyardDesignerPortfolio({
       defaultSerializedRef.current = JSON.stringify(createDefaultSiteContent());
     }
 
+    // Keep browser tab title synchronized
+    document.title = 'PORTOFOLIO URUL';
+
     // Safety cap so an offline visitor never stays stuck on the loading curtain
     const fallbackTimer = window.setTimeout(() => {
       if (!cancelled) {
         setInitialContentReady(true);
       }
-    }, 6000);
+    }, 15000);
 
-    void loadPublicPortfolio()
+    void loadPublicPortfolioProgressive((coreRemote) => {
+      if (cancelled) return;
+      const localSerialized = JSON.stringify(contentRef.current);
+      const localIsCustom = localSerialized !== defaultSerializedRef.current;
+      // Show edited brand, headline, accent & lanyard immediately when visitor has no custom cache yet
+      if (!isDevPreviewHost && !localIsCustom) {
+        applyingRemoteRef.current = true;
+        setContent(coreRemote);
+        contentRef.current = coreRemote;
+        window.clearTimeout(fallbackTimer);
+        setInitialContentReady(true);
+      }
+    })
       .then(async (remote) => {
         if (cancelled) return;
         const localSerialized = JSON.stringify(contentRef.current);

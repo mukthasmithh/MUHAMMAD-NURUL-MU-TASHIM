@@ -18,6 +18,7 @@ import {
   type SiteContentState,
 } from '../types/siteContentTypes';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import firebaseConfig from '../../firebase-applet-config.json';
 
 export const MAIN_PORTFOLIO_ID = 'main';
 export const PUBLIC_SITE_ID = 'main';
@@ -324,8 +325,179 @@ async function fetchMissingPublicMedia(
   return resolved;
 }
 
-export async function loadPublicPortfolio(): Promise<SiteContentState | null> {
-  const path = `publicSite/${PUBLIC_SITE_ID}`;
+function parseFirestoreValue(value: Record<string, unknown> | undefined): unknown {
+  if (!value || typeof value !== 'object') return null;
+  if ('stringValue' in value) return String(value.stringValue ?? '');
+  if ('booleanValue' in value) return Boolean(value.booleanValue);
+  if ('integerValue' in value) return Number(value.integerValue);
+  if ('doubleValue' in value) return Number(value.doubleValue);
+  if ('timestampValue' in value) return String(value.timestampValue ?? '');
+  if ('nullValue' in value) return null;
+  if ('arrayValue' in value) {
+    const arr = value.arrayValue as { values?: Record<string, unknown>[] } | undefined;
+    return Array.isArray(arr?.values) ? arr.values.map(parseFirestoreValue) : [];
+  }
+  if ('mapValue' in value) {
+    const map = value.mapValue as { fields?: Record<string, Record<string, unknown>> } | undefined;
+    const out: Record<string, unknown> = {};
+    if (map?.fields && typeof map.fields === 'object') {
+      for (const [k, v] of Object.entries(map.fields)) {
+        out[k] = parseFirestoreValue(v);
+      }
+    }
+    return out;
+  }
+  return null;
+}
+
+function getFirestoreRestBase(): string {
+  const projectId = encodeURIComponent(firebaseConfig.projectId);
+  const databaseId = encodeURIComponent(firebaseConfig.firestoreDatabaseId);
+  return `https://firestore.googleapis.com/v1/projects/${projectId}/databases/${databaseId}/documents`;
+}
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+async function fetchPublicSiteCoreRest(): Promise<Record<string, unknown> | null> {
+  const apiKey = encodeURIComponent(firebaseConfig.apiKey);
+  const url = `${getFirestoreRestBase()}/publicSite/${PUBLIC_SITE_ID}?key=${apiKey}`;
+  try {
+    const res = await fetchWithTimeout(url, { method: 'GET' }, 12000);
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      fields?: { content?: Record<string, unknown> };
+    };
+    const parsed = parseFirestoreValue(json.fields?.content);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchPublicSiteMediaRest(): Promise<Map<string, string>> {
+  const lookup = new Map<string, string>();
+  const apiKey = encodeURIComponent(firebaseConfig.apiKey);
+  const url = `${getFirestoreRestBase()}/publicSite/${PUBLIC_SITE_ID}:runQuery?key=${apiKey}`;
+  const body = {
+    structuredQuery: {
+      from: [{ collectionId: 'media' }],
+      where: {
+        compositeFilter: {
+          op: 'AND',
+          filters: [
+            {
+              fieldFilter: {
+                field: { fieldPath: 'isPublic' },
+                op: 'EQUAL',
+                value: { booleanValue: true },
+              },
+            },
+            {
+              fieldFilter: {
+                field: { fieldPath: 'siteId' },
+                op: 'EQUAL',
+                value: { stringValue: PUBLIC_SITE_ID },
+              },
+            },
+          ],
+        },
+      },
+      limit: 100,
+    },
+  };
+  try {
+    const res = await fetchWithTimeout(
+      url,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      },
+      15000
+    );
+    if (!res.ok) return lookup;
+    const rows = (await res.json()) as Array<{
+      document?: {
+        name?: string;
+        fields?: { dataUrl?: { stringValue?: string } };
+      };
+    }>;
+    if (!Array.isArray(rows)) return lookup;
+    for (const row of rows) {
+      const name = row.document?.name || '';
+      const dataUrl = row.document?.fields?.dataUrl?.stringValue;
+      const docId = name.split('/').pop() || '';
+      if (docId && typeof dataUrl === 'string' && dataUrl.startsWith('data:image/')) {
+        mediaDataCache.set(docId, dataUrl);
+        lookup.set(docId, dataUrl);
+        uploadedPublicMediaIds.add(docId);
+      }
+    }
+  } catch {
+    // Ignore REST fallback failure silently
+  }
+  return lookup;
+}
+
+function withRaceFallback<T>(
+  primary: Promise<T>,
+  fallback: () => Promise<T>,
+  timeoutMs: number
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    let fallbackStarted = false;
+    const startFallback = () => {
+      if (fallbackStarted || settled) return;
+      fallbackStarted = true;
+      fallback().then(
+        (val) => {
+          if (!settled) {
+            settled = true;
+            resolve(val);
+          }
+        },
+        (err) => {
+          if (!settled) {
+            settled = true;
+            reject(err);
+          }
+        }
+      );
+    };
+
+    const timer = window.setTimeout(startFallback, timeoutMs);
+    primary.then(
+      (val) => {
+        window.clearTimeout(timer);
+        if (!settled) {
+          settled = true;
+          resolve(val);
+        }
+      },
+      () => {
+        window.clearTimeout(timer);
+        startFallback();
+      }
+    );
+  });
+}
+
+export async function loadPublicPortfolioProgressive(
+  onCoreReady?: (content: SiteContentState) => void
+): Promise<SiteContentState | null> {
   const ref = doc(db, 'publicSite', PUBLIC_SITE_ID);
   const mediaQuery = query(
     collection(db, 'publicSite', PUBLIC_SITE_ID, 'media'),
@@ -333,18 +505,23 @@ export async function loadPublicPortfolio(): Promise<SiteContentState | null> {
     where('siteId', '==', PUBLIC_SITE_ID),
     limit(100)
   );
-  try {
-    const [snap, mediaSnap] = await Promise.all([
-      getDoc(ref),
-      getDocs(mediaQuery).catch(() => null),
-    ]);
-    if (!snap.exists()) return null;
-    const data = snap.data();
-    const rawContent = data?.content;
-    if (!rawContent || typeof rawContent !== 'object') return null;
 
-    const mediaLookup = new Map<string, string>();
-    if (mediaSnap) {
+  // Kick off both the tiny core doc (~67KB) and media collection (~3.3MB) in parallel
+  const corePromise = withRaceFallback<Record<string, unknown> | null>(
+    getDoc(ref).then((snap) => {
+      if (!snap.exists()) return null;
+      const rawContent = snap.data()?.content;
+      return rawContent && typeof rawContent === 'object'
+        ? (rawContent as Record<string, unknown>)
+        : null;
+    }),
+    fetchPublicSiteCoreRest,
+    4500
+  );
+
+  const mediaPromise = withRaceFallback<Map<string, string>>(
+    getDocs(mediaQuery).then((mediaSnap) => {
+      const lookup = new Map<string, string>();
       for (const docSnap of mediaSnap.docs) {
         const mediaData = docSnap.data();
         if (
@@ -352,27 +529,55 @@ export async function loadPublicPortfolio(): Promise<SiteContentState | null> {
           mediaData.dataUrl.startsWith('data:image/')
         ) {
           mediaDataCache.set(docSnap.id, mediaData.dataUrl);
-          mediaLookup.set(docSnap.id, mediaData.dataUrl);
+          lookup.set(docSnap.id, mediaData.dataUrl);
           uploadedPublicMediaIds.add(docSnap.id);
         }
       }
-    }
+      return lookup;
+    }),
+    fetchPublicSiteMediaRest,
+    6000
+  ).catch(() => new Map<string, string>());
 
-    const neededRefs = new Set<string>();
-    collectMediaRefs(rawContent, neededRefs);
-    const missingAny = Array.from(neededRefs).some((id) => !mediaLookup.has(id) && !mediaDataCache.has(id));
-    if (missingAny) {
-      const fallbackLookup = await fetchMissingPublicMedia(neededRefs);
-      for (const [k, v] of fallbackLookup.entries()) {
+  const rawContent = await corePromise;
+  if (!rawContent) return null;
+
+  // Deliver text, brand, colors & lanyard immediately without blocking on 3.3MB media
+  if (onCoreReady) {
+    const coreHydrated = hydrateValue(rawContent, new Map());
+    onCoreReady(mergeSiteContent(coreHydrated, createDefaultSiteContent()));
+  }
+
+  const mediaLookup = await mediaPromise;
+  const neededRefs = new Set<string>();
+  collectMediaRefs(rawContent, neededRefs);
+  const missingAny = Array.from(neededRefs).some(
+    (id) => !mediaLookup.has(id) && !mediaDataCache.has(id)
+  );
+  if (missingAny) {
+    const sdkFallback = await fetchMissingPublicMedia(neededRefs).catch(
+      () => new Map<string, string>()
+    );
+    for (const [k, v] of sdkFallback.entries()) {
+      mediaLookup.set(k, v);
+    }
+    const stillMissing = Array.from(neededRefs).some(
+      (id) => !mediaLookup.has(id) && !mediaDataCache.has(id)
+    );
+    if (stillMissing) {
+      const restFallback = await fetchPublicSiteMediaRest();
+      for (const [k, v] of restFallback.entries()) {
         mediaLookup.set(k, v);
       }
     }
-
-    const hydrated = hydrateValue(rawContent, mediaLookup);
-    return mergeSiteContent(hydrated, createDefaultSiteContent());
-  } catch (error) {
-    handleFirestoreError(error, OperationType.GET, path);
   }
+
+  const hydrated = hydrateValue(rawContent, mediaLookup);
+  return mergeSiteContent(hydrated, createDefaultSiteContent());
+}
+
+export async function loadPublicPortfolio(): Promise<SiteContentState | null> {
+  return loadPublicPortfolioProgressive();
 }
 
 export function subscribePublicPortfolio(

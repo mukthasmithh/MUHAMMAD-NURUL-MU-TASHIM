@@ -32,21 +32,6 @@ const _dragPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
 const _pointerNdc = new THREE.Vector2();
 const _raycaster = new THREE.Raycaster();
 
-function detectSoftwareWebGL(): boolean {
-  try {
-    const probe = document.createElement('canvas');
-    const gl = probe.getContext('webgl2') || probe.getContext('webgl');
-    if (!gl) return true;
-    const ext = gl.getExtension('WEBGL_debug_renderer_info');
-    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
-    const gpu = String(gl.getParameter(param));
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
-    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
-  } catch {
-    return true;
-  }
-}
-
 function createRoundedCardShape(
   width: number,
   height: number,
@@ -205,11 +190,10 @@ export function Lanyard3D({
     const container = mountRef.current;
     if (!container) return;
 
-    const isSoftwareGl = detectSoftwareWebGL();
     let renderer: THREE.WebGLRenderer;
     try {
       renderer = new THREE.WebGLRenderer({
-        antialias: !isSoftwareGl,
+        antialias: true,
         alpha: true,
         powerPreference: 'high-performance',
       });
@@ -221,8 +205,8 @@ export function Lanyard3D({
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 0.9;
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
-    renderer.shadowMap.enabled = !isSoftwareGl;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.setClearColor(0x000000, 0);
 
@@ -241,11 +225,36 @@ export function Lanyard3D({
     );
     container.appendChild(renderer.domElement);
 
+    let contextLost = false;
+    let contextLostTimer = 0;
+    let frameId = 0;
+    let lastTime = performance.now();
+
     const onContextLost = (e: Event) => {
       e.preventDefault();
-      setWebglFailed(true);
+      contextLost = true;
+      cancelAnimationFrame(frameId);
+      window.clearTimeout(contextLostTimer);
+      contextLostTimer = window.setTimeout(() => {
+        if (!disposed && contextLost) {
+          setWebglFailed(true);
+        }
+      }, 1500);
+    };
+    const onContextRestored = () => {
+      contextLost = false;
+      window.clearTimeout(contextLostTimer);
+      setWebglFailed(false);
+      strapTex.map.needsUpdate = true;
+      strapTex.bumpMap.needsUpdate = true;
+      strapTex.roughnessMap.needsUpdate = true;
+      frontTex.needsUpdate = true;
+      backTex.needsUpdate = true;
+      lastTime = performance.now();
+      if (!disposed) frameId = requestAnimationFrame(tick);
     };
     renderer.domElement.addEventListener('webglcontextlost', onContextLost);
+    renderer.domElement.addEventListener('webglcontextrestored', onContextRestored);
 
     const scene = new THREE.Scene();
 
@@ -266,18 +275,16 @@ export function Lanyard3D({
 
     const keyLight = new THREE.DirectionalLight(0xfff4e4, 1.32);
     keyLight.position.set(3.8, 4.6, 4.4);
-    if (!isSoftwareGl) {
-      keyLight.castShadow = true;
-      keyLight.shadow.mapSize.set(1024, 1024);
-      keyLight.shadow.camera.left = -4;
-      keyLight.shadow.camera.right = 4;
-      keyLight.shadow.camera.top = 5;
-      keyLight.shadow.camera.bottom = -4;
-      keyLight.shadow.camera.near = 1;
-      keyLight.shadow.camera.far = 16;
-      keyLight.shadow.bias = -0.0004;
-      keyLight.shadow.normalBias = 0.018;
-    }
+    keyLight.castShadow = true;
+    keyLight.shadow.mapSize.set(1024, 1024);
+    keyLight.shadow.camera.left = -4;
+    keyLight.shadow.camera.right = 4;
+    keyLight.shadow.camera.top = 5;
+    keyLight.shadow.camera.bottom = -4;
+    keyLight.shadow.camera.near = 1;
+    keyLight.shadow.camera.far = 16;
+    keyLight.shadow.bias = -0.0004;
+    keyLight.shadow.normalBias = 0.018;
     scene.add(keyLight);
 
     const rimLight = new THREE.DirectionalLight(0x8bd8ff, 1.25);
@@ -306,19 +313,25 @@ export function Lanyard3D({
     const shadowTex = createSoftShadowTexture();
 
     const frontCanvas = document.createElement('canvas');
-    frontCanvas.width = 768;
-    frontCanvas.height = 1152;
+    frontCanvas.width = 1536;
+    frontCanvas.height = 2304;
     drawIdCardFront(frontCanvas, null, initialCfg, initialFilter, null);
     const frontTex = new THREE.CanvasTexture(frontCanvas);
     frontTex.colorSpace = THREE.SRGBColorSpace;
+    frontTex.generateMipmaps = true;
+    frontTex.minFilter = THREE.LinearMipmapLinearFilter;
+    frontTex.magFilter = THREE.LinearFilter;
     frontTex.anisotropy = maxAnisotropy;
 
     const backCanvas = document.createElement('canvas');
-    backCanvas.width = 768;
-    backCanvas.height = 1152;
+    backCanvas.width = 1536;
+    backCanvas.height = 2304;
     drawIdCardBack(backCanvas, initialCfg, null);
     const backTex = new THREE.CanvasTexture(backCanvas);
     backTex.colorSpace = THREE.SRGBColorSpace;
+    backTex.generateMipmaps = true;
+    backTex.minFilter = THREE.LinearMipmapLinearFilter;
+    backTex.magFilter = THREE.LinearFilter;
     backTex.anisotropy = maxAnisotropy;
 
     let currentPortraitSrc = initialPortrait;
@@ -555,11 +568,11 @@ export function Lanyard3D({
     scene.add(anchorGroup);
 
     // --- PART 2: DYNAMIC WOVEN LANYARD STRAP ---
-    const STRAP_SEGMENTS = 28;
+    const STRAP_SEGMENTS = 36;
     const strapGeo = createStrapRibbonGeometry(STRAP_SEGMENTS);
     const strapMesh = new THREE.Mesh(strapGeo, strapMaterial);
-    strapMesh.castShadow = !isSoftwareGl;
-    strapMesh.receiveShadow = !isSoftwareGl;
+    strapMesh.castShadow = true;
+    strapMesh.receiveShadow = true;
     strapMesh.frustumCulled = false;
     scene.add(strapMesh);
 
@@ -573,7 +586,7 @@ export function Lanyard3D({
     const crimpGeo = new THREE.BoxGeometry(0.28, 0.19, 0.09);
     const crimpMesh = new THREE.Mesh(crimpGeo, darkMetalMaterial);
     crimpMesh.position.y = -0.02;
-    crimpMesh.castShadow = !isSoftwareGl;
+    crimpMesh.castShadow = true;
     hardwareGroup.add(crimpMesh);
 
     const rivetGeo = new THREE.CylinderGeometry(0.026, 0.026, 0.11, 14);
@@ -626,8 +639,8 @@ export function Lanyard3D({
 
     const cardBody = new THREE.Mesh(cardExtrudeGeo, sleeveFrameMaterial);
     cardBody.position.y = cardCenterY;
-    cardBody.castShadow = !isSoftwareGl;
-    cardBody.receiveShadow = !isSoftwareGl;
+    cardBody.castShadow = true;
+    cardBody.receiveShadow = true;
     cardAssembly.add(cardBody);
 
     const sideAccentGeo = new THREE.BoxGeometry(0.032, 0.56, cardDepth + 0.035);
@@ -725,6 +738,10 @@ export function Lanyard3D({
         lastObservedH = h;
         camera.aspect = w / h;
         camera.updateProjectionMatrix();
+        const nextDpr = Math.min(window.devicePixelRatio || 1, 2);
+        if (renderer.getPixelRatio() !== nextDpr) {
+          renderer.setPixelRatio(nextDpr);
+        }
         renderer.setSize(w, h, false);
       });
     };
@@ -828,38 +845,11 @@ export function Lanyard3D({
     renderer.domElement.addEventListener('pointerleave', onPointerLeave);
     renderer.domElement.addEventListener('dblclick', onDoubleClick);
 
-    if (!isSoftwareGl) renderer.compile(scene, camera);
+    renderer.compile(scene, camera);
     applyCardImpulse(simRef.current, 0.08, 0, -0.02, -0.7);
 
-    let frameId = 0;
-    let lastTime = performance.now();
-
-    function afterDraw(cb: () => void) {
-      const gl = renderer.getContext() as WebGL2RenderingContext;
-      if (typeof gl.fenceSync !== 'function') {
-        frameId = window.setTimeout(cb, 80);
-        return;
-      }
-      const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-      gl.flush();
-      const poll = () => {
-        if (disposed) {
-          if (sync) gl.deleteSync(sync);
-          return;
-        }
-        const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
-        if (state === gl.UNSIGNALED) {
-          frameId = window.setTimeout(poll, 5);
-        } else {
-          if (sync) gl.deleteSync(sync);
-          frameId = window.setTimeout(cb, 80);
-        }
-      };
-      frameId = window.setTimeout(poll, 5);
-    }
-
     function tick() {
-      if (disposed) return;
+      if (disposed || contextLost) return;
       const now = performance.now();
       const dt = Math.min((now - lastTime) / 1000, 0.033);
       lastTime = now;
@@ -888,8 +878,7 @@ export function Lanyard3D({
       updateStrapMesh();
       renderer.render(scene, camera);
 
-      if (isSoftwareGl) afterDraw(tick);
-      else frameId = requestAnimationFrame(tick);
+      frameId = requestAnimationFrame(tick);
     }
 
     tick();
@@ -899,7 +888,7 @@ export function Lanyard3D({
       texUpdaterRef.current = null;
       cancelAnimationFrame(frameId);
       cancelAnimationFrame(resizeRafId);
-      clearTimeout(frameId);
+      window.clearTimeout(contextLostTimer);
       resizeObserver.disconnect();
       renderer.domElement.removeEventListener('pointermove', onPointerMove);
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
@@ -907,6 +896,7 @@ export function Lanyard3D({
       renderer.domElement.removeEventListener('pointerleave', onPointerLeave);
       renderer.domElement.removeEventListener('dblclick', onDoubleClick);
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
+      renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
 
       strapGeo.dispose();
       crimpGeo.dispose();

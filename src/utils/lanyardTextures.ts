@@ -62,9 +62,15 @@ export function drawStrapCanvas(
   strapBgColor = '#151515',
   strapTextColor = '#F5F5F2'
 ): void {
-  const width = canvas.width;
-  const height = canvas.height;
+  const width = 256;
+  const height = 1024;
+  const scale = canvas.width / width || 1;
   const cCtx = canvas.getContext('2d')!;
+  cCtx.save();
+  cCtx.setTransform(1, 0, 0, 1, 0, 0);
+  cCtx.scale(scale, scale);
+  cCtx.imageSmoothingEnabled = true;
+  cCtx.imageSmoothingQuality = 'high';
 
   cCtx.fillStyle = strapBgColor;
   cCtx.fillRect(0, 0, width, height);
@@ -93,6 +99,7 @@ export function drawStrapCanvas(
   cCtx.fillStyle = strapTextColor;
   cCtx.fillText(strapText.slice(0, 64), 0, 0);
   cCtx.restore();
+  cCtx.restore();
 }
 
 export function createStrapTextures(
@@ -103,8 +110,8 @@ export function createStrapTextures(
   >
 ): StrapTextureSet {
   const colorCanvas = document.createElement('canvas');
-  colorCanvas.width = 256;
-  colorCanvas.height = 1024;
+  colorCanvas.width = 512;
+  colorCanvas.height = 2048;
   drawStrapCanvas(
     colorCanvas,
     config.strapText,
@@ -146,6 +153,9 @@ export function createStrapTextures(
   map.wrapS = THREE.ClampToEdgeWrapping;
   map.wrapT = THREE.RepeatWrapping;
   map.repeat.set(1, 1);
+  map.generateMipmaps = true;
+  map.minFilter = THREE.LinearMipmapLinearFilter;
+  map.magFilter = THREE.LinearFilter;
   map.anisotropy = maxAnisotropy;
 
   const bumpMap = new THREE.CanvasTexture(bumpCanvas);
@@ -207,6 +217,8 @@ function drawCoverImage(
     drawH = w / imgRatio;
     offsetY = y - (drawH - h) * verticalBias;
   }
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
   ctx.filter = filter && filter !== 'none' ? filter : 'none';
   ctx.drawImage(img, offsetX, offsetY, drawW, drawH);
   ctx.filter = 'none';
@@ -393,14 +405,21 @@ export function drawIdCardFront(
   imageFilter = 'none',
   cardBgImg: HTMLImageElement | null = null
 ): void {
-  const w = canvas.width;
-  const h = canvas.height;
+  const w = 768;
+  const h = 1152;
+  const scale = canvas.width / w || 1;
   const ctx = canvas.getContext('2d')!;
   const template = config.template || 'editorial-pass';
   const accent = config.strapAccentColor || config.accentColor;
   const [line1, line2] = splitNameLines(config.fullName);
   const shortLoc = config.location.split(',')[0]?.toUpperCase().slice(0, 14) || 'INDONESIA';
 
+  ctx.save();
+  try {
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.scale(scale, scale);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
   ctx.clearRect(0, 0, w, h);
   ctx.fillStyle = config.cardBg;
   ctx.fillRect(0, 0, w, h);
@@ -823,6 +842,9 @@ export function drawIdCardFront(
   ctx.font = '500 18px "JetBrains Mono", monospace';
   ctx.fillText(shortLoc, w - 48, 1096);
   ctx.globalAlpha = 1;
+  } finally {
+    ctx.restore();
+  }
 }
 
 export function drawIdCardBack(
@@ -830,13 +852,20 @@ export function drawIdCardBack(
   config: LanyardTextureConfig,
   cardBgImg: HTMLImageElement | null = null
 ): void {
-  const w = canvas.width;
-  const h = canvas.height;
+  const w = 768;
+  const h = 1152;
+  const scale = canvas.width / w || 1;
   const ctx = canvas.getContext('2d')!;
   const backInk = getReadableInk(config.backBg);
   const accent = config.strapAccentColor || config.accentColor;
   const mutedInk = hexAlpha(backInk, 0.72);
 
+  ctx.save();
+  try {
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.scale(scale, scale);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
   ctx.fillStyle = config.backBg;
   ctx.fillRect(0, 0, w, h);
 
@@ -907,6 +936,9 @@ export function drawIdCardBack(
   ctx.fillStyle = mutedInk;
   ctx.font = '500 18px "JetBrains Mono", monospace';
   ctx.fillText(`${config.badgeLabel.toUpperCase()} — ${config.badgeYear}`.slice(0, 42), 52, 1086);
+  } finally {
+    ctx.restore();
+  }
 }
 
 export function createSoftShadowTexture(): THREE.CanvasTexture {
