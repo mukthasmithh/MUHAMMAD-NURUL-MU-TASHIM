@@ -306,15 +306,13 @@ export function SiteEditorFormDrawer({
   const importRef = useRef<HTMLInputElement>(null);
 
   const prevOpenRef = useRef(false);
-  if (open && !prevOpenRef.current) {
-    if (tab !== initialTab) {
+  useEffect(() => {
+    if (open && !prevOpenRef.current) {
       setTab(initialTab);
-    }
-    if (photoSubTab !== initialPhotoSubTab) {
       setPhotoSubTab(initialPhotoSubTab);
     }
-  }
-  prevOpenRef.current = open;
+    prevOpenRef.current = open;
+  }, [open, initialTab, initialPhotoSubTab]);
 
   useEffect(() => {
     if (!open || tab !== 'photos' || photoSubTab !== 'projects' || !focusProjectId) {

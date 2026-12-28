@@ -290,6 +290,142 @@ function normalizeHeroHeadline(headline: string): string {
   return headline;
 }
 
+function normalizePhotos(photos: PhotoItem[]): PhotoItem[] {
+  return photos
+    .filter((photo) => {
+      if (
+        photo.id === 'ph-5' &&
+        (photo.title === 'Limestone & Anodized Metal' ||
+          photo.src.includes('project_product_still_'))
+      ) {
+        return false;
+      }
+      if (
+        photo.id === 'ph-6' &&
+        (photo.title === 'Gallery Paper Study' ||
+          photo.src.includes('project_editorial_poster_'))
+      ) {
+        return false;
+      }
+      return true;
+    })
+    .map((photo) => {
+    if (
+      photo.id === 'ph-1' &&
+      (photo.title === 'Quiet Studio Presence' ||
+        photo.settings === '1/160s · f/2.8 · ISO 200')
+    ) {
+      return {
+        ...photo,
+        title: '',
+        year: '',
+        camera: '',
+        settings: '',
+        metaLine: '',
+        hideCaption: true,
+      };
+    }
+    if (
+      photo.id === 'ph-2' &&
+      (photo.title === 'Volcanic Ridge Dawn' ||
+        photo.src.includes('project_cinema_frame_'))
+    ) {
+      return {
+        ...photo,
+        title: 'Catedral Moseum',
+        year: '2026',
+        camera: 'Sonny A7ii',
+        settings: 'Sigma 24-70 mm',
+        metaLine: '2026 · Sonny A7ii · Sigma 24-70 mm',
+        src: '/assets/aistudio/_DSC6900_03c345bb.JPG',
+        aspectClass: 'aspect-[3/4]',
+      };
+    }
+    if (
+      photo.id === 'ph-3' &&
+      (photo.title === 'Brutalist Atrium Light' ||
+        photo.src.includes('project_architecture_photo_'))
+    ) {
+      return {
+        ...photo,
+        title: 'Catedral Moseum',
+        year: '2026',
+        camera: 'Sonny A7ii',
+        settings: 'Sigma 24-70 mm',
+        metaLine: '2026 · Sonny A7ii · Sigma 24-70 mm',
+        src: '/assets/aistudio/_DSC6905_1503d0a1.JPG',
+        aspectClass: 'aspect-[3/4]',
+      };
+    }
+    return photo;
+  });
+}
+
+function normalizeVideos(videos: VideoItem[]): VideoItem[] {
+  return videos.map((video) => {
+    if (
+      video.id === 'vid-1' &&
+      (video.title === 'Caldera — Dawn Atmospheric Reel' ||
+        video.thumbnail.includes('project_cinema_frame_'))
+    ) {
+      return {
+        ...video,
+        title: 'Mencari Tahu & Belajar Tentang Motion Graphic',
+        category: 'MOTION GRAPHIC',
+        duration: '00:26',
+        year: '2026',
+        aspect: '16:9',
+        videoSrc: '/assets/aistudio/PROJECT_1_7c4be7c6.mp4',
+        description: '',
+        role: 'Motion Graphic',
+      };
+    }
+    if (
+      video.id === 'vid-2' &&
+      (video.title === 'Concrete Rhythm — Vertical Cut' ||
+        video.thumbnail.includes('project_architecture_photo_'))
+    ) {
+      return {
+        ...video,
+        title: 'Mengelola Akun Media Sosial',
+        category: 'SOCIAL MEDIA MANAGEMENT',
+        duration: '3 Platform',
+        year: '2026',
+        aspect: '16:9',
+        metaLine: 'TikTok · Instagram · YouTube · 2026',
+        thumbnail: '/assets/aistudio/Screenshot_2026-12-28_201403_f2b76f66.png',
+        gallery: [
+          '/assets/aistudio/Screenshot_2026-12-28_201403_f2b76f66.png',
+          '/assets/aistudio/Screenshot_2026-12-28_201430_3f1edb71.png',
+          '/assets/aistudio/Screenshot_2026-12-28_201515_8b78ce1f.png',
+        ],
+        description:
+          'Mengelola akun TikTok,Instagram sampai Youtube VOYA NEWS, mulai dari riset berita, pembuatan konsep konten, editing video, hingga publikasi. Berfokus pada penyajian informasi yang menarik, informatif, dan relevan untuk meningkatkan engagement serta jangkauan audiens.',
+        role: 'Social Media · Content · Video Editing',
+      };
+    }
+    if (
+      video.id === 'vid-3' &&
+      (video.title === 'Precision Craft — Optics Teaser' ||
+        video.thumbnail.includes('project_product_still_'))
+    ) {
+      return {
+        ...video,
+        title: 'Result Video Editing',
+        category: 'VIDEO EDITING',
+        duration: '00:26',
+        year: '2026',
+        aspect: '16:9',
+        videoSrc: '/assets/aistudio/PROJECT_3_e3346975.mp4',
+        description:
+          'Take video dan lalu memadukan visual yang menarik. Menggunakan capcut,canva dan after effect. pemotongan dinamis, penekanan visual pada langkah-langkah penting (light & motion), serta color grading ringan untuk menjaga tampilan tetap bersih dan profesional.',
+        role: 'CapCut · Canva · After Effects',
+      };
+    }
+    return video;
+  });
+}
+
 export function mergeSiteContent(
   raw: unknown,
   fallback: SiteContentState
@@ -324,8 +460,12 @@ export function mergeSiteContent(
     profile: { ...fallback.profile, ...(parsed.profile || {}) },
     lanyard: { ...fallback.lanyard, ...(parsed.lanyard || {}) },
     projects: Array.isArray(parsed.projects) ? parsed.projects : fallback.projects,
-    photos: Array.isArray(parsed.photos) ? parsed.photos : fallback.photos,
-    videos: Array.isArray(parsed.videos) ? parsed.videos : fallback.videos,
+    photos: Array.isArray(parsed.photos)
+      ? normalizePhotos(parsed.photos)
+      : fallback.photos,
+    videos: Array.isArray(parsed.videos)
+      ? normalizeVideos(parsed.videos)
+      : fallback.videos,
     servicesList: Array.isArray(parsed.servicesList)
       ? parsed.servicesList
       : fallback.servicesList,

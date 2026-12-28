@@ -137,6 +137,9 @@ export function LanyardDesignerPortfolio({
   const [activeVideo, setActiveVideo] = useState<VideoItem | null>(null);
   const [videoPlaying, setVideoPlaying] = useState(true);
   const [videoPct, setVideoPct] = useState(0);
+  const [activeVideoSlideIdx, setActiveVideoSlideIdx] = useState(0);
+  const videoElRef = useRef<HTMLVideoElement | null>(null);
+  const videoProgressBarRef = useRef<HTMLDivElement | null>(null);
 
   const [openServiceIdx, setOpenServiceIdx] = useState(0);
   const [sliderPct, setSliderPct] = useState(50);
@@ -676,7 +679,7 @@ export function LanyardDesignerPortfolio({
 
   // Video preview progress loop
   useEffect(() => {
-    if (!activeVideo || !videoPlaying) return;
+    if (!activeVideo || !videoPlaying || activeVideo.videoSrc) return;
     const id = window.setInterval(() => {
       setVideoPct((p) => (p >= 100 ? 0 : p + 0.85));
     }, 120);
@@ -779,6 +782,25 @@ export function LanyardDesignerPortfolio({
   const activePhoto: PhotoItem | null =
     lightboxIdx !== null ? content.photos[lightboxIdx] || null : null;
   const activeStage = EDITING_STAGES[activeStageIdx];
+  const heroHeadlineHasPunctuation =
+    /belajar\s*&\s*berkembang\.?$/i.test(content.hero.headline.trim()) ||
+    /[.!?]$/.test(content.hero.headline.trim());
+  const heroHeadlineContent = useMemo(
+    () =>
+      heroHeadlineHasPunctuation ? (
+        content.hero.headline
+      ) : (
+        <>
+          {content.hero.headline}
+          <span style={{ color: content.accentColor }}>.</span>
+        </>
+      ),
+    [content.hero.headline, content.accentColor, heroHeadlineHasPunctuation]
+  );
+  const contactKickerStyle = useMemo(
+    () => ({ color: content.accentColor }),
+    [content.accentColor]
+  );
 
   const handleOpenProject = (project: ProjectItem) => {
     setSelectedProjectId(project.id);
@@ -1003,11 +1025,7 @@ export function LanyardDesignerPortfolio({
                   tag="h1"
                   className="max-w-xl font-display text-[clamp(2.9rem,5.9vw,5.4rem)] font-extrabold leading-[0.94] tracking-[-0.045em]"
                 >
-                  {content.hero.headline}
-                  {!/belajar\s*&\s*berkembang\.?$/i.test(content.hero.headline.trim()) &&
-                    !/[.!?]$/.test(content.hero.headline.trim()) && (
-                      <span style={{ color: content.accentColor }}>.</span>
-                    )}
+                  {heroHeadlineContent}
                 </SkewInHeading>
 
                 <SoftFocusText
@@ -1261,30 +1279,42 @@ export function LanyardDesignerPortfolio({
 
               {workTab === 'photo' && (
                 <div className="mt-10 grid grid-cols-1 gap-8 sm:grid-cols-2 lg:grid-cols-3">
-                  {content.photos.map((photo, idx) => (
-                    <article key={photo.id} className="group flex flex-col">
-                      <button
-                        type="button"
-                        onClick={() => setLightboxIdx(idx)}
-                        className="overflow-hidden rounded-2xl bg-[#EFEFEB] text-left"
-                      >
-                        <div className={`w-full overflow-hidden ${photo.aspectClass}`}>
-                          <SafeImage
-                            src={photo.src}
-                            alt={photo.title}
-                            style={{ filter: photo.filter }}
-                            className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
-                          />
-                        </div>
-                      </button>
-                      <SoftFocusText className="mt-3 text-xs opacity-65">
-                        {`${photo.genre.charAt(0).toUpperCase()}${photo.genre.slice(1).toLowerCase()} · ${photo.year} · ${photo.settings}`}
-                      </SoftFocusText>
-                      <SkewInHeading tag="h3" className="mt-1 font-display text-lg font-bold">
-                        {photo.title}
-                      </SkewInHeading>
-                    </article>
-                  ))}
+                  {content.photos.map((photo, idx) => {
+                    const metaText =
+                      photo.metaLine !== undefined
+                        ? photo.metaLine
+                        : `${photo.genre.charAt(0).toUpperCase()}${photo.genre.slice(1).toLowerCase()} · ${photo.year} · ${photo.settings}`;
+                    const showCaption = !photo.hideCaption && Boolean(photo.title || metaText);
+                    return (
+                      <article key={photo.id} className="group flex flex-col">
+                        <button
+                          type="button"
+                          onClick={() => setLightboxIdx(idx)}
+                          aria-label={photo.title || 'Lihat foto'}
+                          className="overflow-hidden rounded-2xl bg-[#EFEFEB] text-left"
+                        >
+                          <div className={`w-full overflow-hidden ${photo.aspectClass}`}>
+                            <SafeImage
+                              src={photo.src}
+                              alt={photo.title || 'Foto'}
+                              style={{ filter: photo.filter }}
+                              className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
+                            />
+                          </div>
+                        </button>
+                        {showCaption && metaText && (
+                          <SoftFocusText className="mt-3 text-xs opacity-65">
+                            {metaText}
+                          </SoftFocusText>
+                        )}
+                        {showCaption && photo.title && (
+                          <SkewInHeading tag="h3" className="mt-1 font-display text-lg font-bold">
+                            {photo.title}
+                          </SkewInHeading>
+                        )}
+                      </article>
+                    );
+                  })}
                 </div>
               )}
 
@@ -1296,34 +1326,77 @@ export function LanyardDesignerPortfolio({
                         type="button"
                         onClick={() => {
                           setActiveVideo(video);
+                          setActiveVideoSlideIdx(0);
                           setVideoPlaying(true);
                           setVideoPct(0);
                         }}
                         className="relative overflow-hidden rounded-2xl bg-[#111113] text-left"
                       >
                         <div className="aspect-[16/10] w-full overflow-hidden">
-                          <SafeImage
-                            src={video.thumbnail}
-                            alt={video.title}
-                            style={{ filter: video.filter }}
-                            className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.04]"
-                          />
+                          {video.videoSrc ? (
+                            <video
+                              src={`${video.videoSrc}#t=0.5`}
+                              preload="metadata"
+                              muted
+                              playsInline
+                              aria-label={video.title}
+                              style={{ filter: video.filter }}
+                              className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.04]"
+                            />
+                          ) : video.gallery && video.gallery.length > 1 ? (
+                            <div className="grid h-full w-full grid-rows-[1.3fr_1fr] gap-0.5 bg-black">
+                              <SafeImage
+                                src={video.gallery[0]}
+                                alt={`${video.title} 1`}
+                                className="h-full w-full object-cover object-top transition-transform duration-500 group-hover:scale-[1.03]"
+                              />
+                              <div className="grid grid-cols-2 gap-0.5 bg-black">
+                                <SafeImage
+                                  src={video.gallery[1]}
+                                  alt={`${video.title} 2`}
+                                  className="h-full w-full object-cover object-top transition-transform duration-500 group-hover:scale-[1.03]"
+                                />
+                                <SafeImage
+                                  src={video.gallery[2] || video.gallery[0]}
+                                  alt={`${video.title} 3`}
+                                  className="h-full w-full object-cover object-top transition-transform duration-500 group-hover:scale-[1.03]"
+                                />
+                              </div>
+                            </div>
+                          ) : (
+                            <SafeImage
+                              src={video.thumbnail}
+                              alt={video.title}
+                              style={{ filter: video.filter }}
+                              className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.04]"
+                            />
+                          )}
                         </div>
-                        <div className="absolute inset-0 flex items-center justify-center bg-black/25 transition-colors group-hover:bg-black/35">
-                          <span className="inline-flex h-12 w-12 items-center justify-center rounded-full bg-white text-[#0B0B0C] shadow-lg">
-                            <Play className="ml-0.5 h-5 w-5" aria-hidden="true" />
-                          </span>
-                        </div>
+                        {video.gallery && video.gallery.length > 1 ? (
+                          <div className="absolute inset-0 flex items-end justify-end bg-black/10 p-3 transition-colors group-hover:bg-black/20">
+                            <span className="rounded-full bg-black/70 px-2.5 py-1 font-mono text-[10px] font-medium text-white backdrop-blur-sm">
+                              {`${video.gallery.length} Screenshot`}
+                            </span>
+                          </div>
+                        ) : (
+                          <div className="absolute inset-0 flex items-center justify-center bg-black/25 transition-colors group-hover:bg-black/35">
+                            <span className="inline-flex h-12 w-12 items-center justify-center rounded-full bg-white text-[#0B0B0C] shadow-lg">
+                              <Play className="ml-0.5 h-5 w-5" aria-hidden="true" />
+                            </span>
+                          </div>
+                        )}
                       </button>
                       <SoftFocusText className="mt-3 text-xs opacity-65">
-                        {`${video.duration} · ${video.year} · ${video.aspect}`}
+                        {video.metaLine || `${video.duration} · ${video.year} · ${video.aspect}`}
                       </SoftFocusText>
                       <SkewInHeading tag="h3" className="mt-1 font-display text-xl font-bold">
                         {video.title}
                       </SkewInHeading>
-                      <SoftFocusText className="mt-1 text-sm opacity-75">
-                        {video.description}
-                      </SoftFocusText>
+                      {video.description && (
+                        <SoftFocusText className="mt-1 text-sm opacity-75">
+                          {video.description}
+                        </SoftFocusText>
+                      )}
                     </article>
                   ))}
                 </div>
@@ -1710,7 +1783,7 @@ export function LanyardDesignerPortfolio({
                 <div className="lg:col-span-6">
                   <SoftFocusText
                     className="mb-4 font-mono text-xs tabular-nums"
-                    style={{ color: content.accentColor }}
+                    style={contactKickerStyle}
                   >
                     {content.contact.kicker}
                   </SoftFocusText>
@@ -2155,12 +2228,17 @@ export function LanyardDesignerPortfolio({
               />
               <div className="mt-4 flex w-full items-center justify-between gap-6">
                 <div>
-                  <SkewInHeading tag="h3" className="font-display text-lg font-bold">
-                    {activePhoto.title}
-                  </SkewInHeading>
-                  <SoftFocusText className="font-mono text-xs text-white/65">
-                    {`${activePhoto.camera} · ${activePhoto.settings}`}
-                  </SoftFocusText>
+                  {!activePhoto.hideCaption && activePhoto.title && (
+                    <SkewInHeading tag="h3" className="font-display text-lg font-bold">
+                      {activePhoto.title}
+                    </SkewInHeading>
+                  )}
+                  {!activePhoto.hideCaption && (activePhoto.metaLine || activePhoto.camera || activePhoto.settings) && (
+                    <SoftFocusText className="font-mono text-xs text-white/65">
+                      {activePhoto.metaLine ||
+                        [activePhoto.camera, activePhoto.settings].filter(Boolean).join(' · ')}
+                    </SoftFocusText>
+                  )}
                 </div>
                 {content.photos.length > 1 && (
                   <div className="flex items-center gap-2">
@@ -2215,13 +2293,83 @@ export function LanyardDesignerPortfolio({
               className="w-full max-w-3xl overflow-hidden rounded-2xl border border-white/15 bg-[#111113]"
             >
               <div className="relative aspect-[16/9] w-full overflow-hidden bg-black">
-                <SafeImage
-                  src={activeVideo.thumbnail}
-                  alt={activeVideo.title}
-                  className={`h-full w-full object-cover animate-ken-burns ${
-                    videoPlaying ? '' : 'animate-ken-burns-paused'
-                  }`}
-                />
+                {activeVideo.videoSrc ? (
+                  <video
+                    ref={videoElRef}
+                    src={activeVideo.videoSrc}
+                    controls
+                    autoPlay
+                    playsInline
+                    onPlay={() => setVideoPlaying(true)}
+                    onPause={() => setVideoPlaying(false)}
+                    onTimeUpdate={(e) => {
+                      const el = e.currentTarget;
+                      if (el.duration > 0 && videoProgressBarRef.current) {
+                        videoProgressBarRef.current.style.width = `${(el.currentTime / el.duration) * 100}%`;
+                      }
+                    }}
+                    className="h-full w-full bg-black object-contain"
+                  />
+                ) : activeVideo.gallery && activeVideo.gallery.length > 0 ? (
+                  <>
+                    <SafeImage
+                      src={activeVideo.gallery[activeVideoSlideIdx] || activeVideo.thumbnail}
+                      alt={`${activeVideo.title} ${activeVideoSlideIdx + 1}`}
+                      className="h-full w-full bg-black object-contain"
+                    />
+                    {activeVideo.gallery.length > 1 && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setActiveVideoSlideIdx((i) =>
+                              wrapIndex(i - 1, activeVideo.gallery!.length)
+                            )
+                          }
+                          aria-label="Screenshot sebelumnya"
+                          className="absolute top-1/2 left-4 inline-flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-black/65 text-white hover:bg-white hover:text-[#0B0B0C]"
+                        >
+                          <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setActiveVideoSlideIdx((i) =>
+                              wrapIndex(i + 1, activeVideo.gallery!.length)
+                            )
+                          }
+                          aria-label="Screenshot berikutnya"
+                          className="absolute top-1/2 right-4 inline-flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-black/65 text-white hover:bg-white hover:text-[#0B0B0C]"
+                        >
+                          <ChevronRight className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                        <div className="absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-1.5 rounded-full bg-black/65 px-2.5 py-1.5 backdrop-blur-sm">
+                          {activeVideo.gallery.map((_, sIdx) => (
+                            <button
+                              key={sIdx}
+                              type="button"
+                              onClick={() => setActiveVideoSlideIdx(sIdx)}
+                              aria-label={`Lihat screenshot ${sIdx + 1}`}
+                              className={`h-2 rounded-full transition-all ${
+                                sIdx === activeVideoSlideIdx
+                                  ? 'w-5 bg-white'
+                                  : 'w-2 bg-white/40 hover:bg-white/70'
+                              }`}
+                            />
+                          ))}
+                        </div>
+                      </>
+                    )}
+                  </>
+                ) : (
+                  <SafeImage
+                    src={activeVideo.thumbnail}
+                    alt={activeVideo.title}
+                    className={`h-full w-full object-cover animate-ken-burns ${
+                      videoPlaying ? '' : 'animate-ken-burns-paused'
+                    }`}
+                  />
+                )}
                 <button
                   type="button"
                   onClick={() => setActiveVideo(null)}
@@ -2237,31 +2385,48 @@ export function LanyardDesignerPortfolio({
                     {activeVideo.title}
                   </SkewInHeading>
                   <SoftFocusText className="text-xs text-white/60">
-                    {`${activeVideo.role} · ${activeVideo.duration}`}
+                    {activeVideo.gallery && activeVideo.gallery.length > 0
+                      ? `${activeVideo.role} · ${activeVideoSlideIdx + 1} / ${activeVideo.gallery.length}`
+                      : `${activeVideo.role} · ${activeVideo.duration}`}
                   </SoftFocusText>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setVideoPlaying((p) => !p)}
-                  aria-label={videoPlaying ? 'Jeda pratinjau' : 'Putar pratinjau'}
-                  className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white text-[#0B0B0C]"
-                >
-                  {videoPlaying ? (
-                    <Pause className="h-4 w-4" aria-hidden="true" />
-                  ) : (
-                    <Play className="ml-0.5 h-4 w-4" aria-hidden="true" />
-                  )}
-                </button>
+                {!activeVideo.gallery?.length && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (activeVideo.videoSrc && videoElRef.current) {
+                        if (videoElRef.current.paused) {
+                          void videoElRef.current.play();
+                        } else {
+                          videoElRef.current.pause();
+                        }
+                        return;
+                      }
+                      setVideoPlaying((p) => !p);
+                    }}
+                    aria-label={videoPlaying ? 'Jeda pratinjau' : 'Putar pratinjau'}
+                    className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white text-[#0B0B0C]"
+                  >
+                    {videoPlaying ? (
+                      <Pause className="h-4 w-4" aria-hidden="true" />
+                    ) : (
+                      <Play className="ml-0.5 h-4 w-4" aria-hidden="true" />
+                    )}
+                  </button>
+                )}
               </div>
-              <div className="h-1 w-full bg-white/10">
-                <div
-                  className="h-full transition-[width] duration-100"
-                  style={{
-                    width: `${videoPct}%`,
-                    backgroundColor: content.accentColor,
-                  }}
-                />
-              </div>
+              {!activeVideo.gallery?.length && (
+                <div className="h-1 w-full bg-white/10">
+                  <div
+                    ref={videoProgressBarRef}
+                    className="h-full transition-[width] duration-100"
+                    style={{
+                      width: `${activeVideo.videoSrc ? 0 : videoPct}%`,
+                      backgroundColor: content.accentColor,
+                    }}
+                  />
+                </div>
+              )}
             </div>
           </motion.div>
         )}

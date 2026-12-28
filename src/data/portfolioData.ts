@@ -254,37 +254,42 @@ export interface PhotoItem {
   src: string;
   aspectClass: string;
   filter?: string;
+  metaLine?: string;
+  hideCaption?: boolean;
 }
 
 export const PHOTOGRAPHY_ITEMS: PhotoItem[] = [
   {
     id: 'ph-1',
-    title: 'Quiet Studio Presence',
+    title: '',
     genre: 'PORTRAIT',
-    year: '2026',
-    camera: 'Leica SL2 · 50mm f/2',
-    settings: '1/160s · f/2.8 · ISO 200',
+    year: '',
+    camera: '',
+    settings: '',
     src: '/src/assets/images/portrait_creator_1798338941770.jpg',
     aspectClass: 'aspect-[3/4]',
+    hideCaption: true,
   },
   {
     id: 'ph-2',
-    title: 'Volcanic Ridge Dawn',
+    title: 'Catedral Moseum',
     genre: 'LANDSCAPE',
     year: '2026',
-    camera: 'Full Frame · 24mm f/1.4',
-    settings: '1/250s · f/5.6 · ISO 100',
-    src: '/src/assets/images/project_cinema_frame_1798338945014.jpg',
-    aspectClass: 'aspect-[16/10]',
+    camera: 'Sonny A7ii',
+    settings: 'Sigma 24-70 mm',
+    metaLine: '2026 · Sonny A7ii · Sigma 24-70 mm',
+    src: '/assets/aistudio/_DSC6900_03c345bb.JPG',
+    aspectClass: 'aspect-[3/4]',
   },
   {
     id: 'ph-3',
-    title: 'Brutalist Atrium Light',
+    title: 'Catedral Moseum',
     genre: 'CREATIVE',
-    year: '2025',
-    camera: 'Rangefinder · 35mm f/2',
-    settings: '1/500s · f/8 · ISO 400',
-    src: '/src/assets/images/project_architecture_photo_1798338944876.jpg',
+    year: '2026',
+    camera: 'Sonny A7ii',
+    settings: 'Sigma 24-70 mm',
+    metaLine: '2026 · Sonny A7ii · Sigma 24-70 mm',
+    src: '/assets/aistudio/_DSC6905_1503d0a1.JPG',
     aspectClass: 'aspect-[3/4]',
   },
   {
@@ -297,26 +302,6 @@ export const PHOTOGRAPHY_ITEMS: PhotoItem[] = [
     src: '/src/assets/images/project_street_photo_1798338944680.jpg',
     aspectClass: 'aspect-[4/3]',
   },
-  {
-    id: 'ph-5',
-    title: 'Limestone & Anodized Metal',
-    genre: 'COMMERCIAL',
-    year: '2026',
-    camera: 'Medium Format · 80mm',
-    settings: '1/125s · f/11 · ISO 100',
-    src: '/src/assets/images/project_product_still_1798338945259.jpg',
-    aspectClass: 'aspect-[4/3]',
-  },
-  {
-    id: 'ph-6',
-    title: 'Gallery Paper Study',
-    genre: 'COMMERCIAL',
-    year: '2026',
-    camera: 'Full Frame · 50mm f/1.8',
-    settings: '1/200s · f/4 · ISO 200',
-    src: '/src/assets/images/project_editorial_poster_1798338943680.jpg',
-    aspectClass: 'aspect-[3/4]',
-  },
 ];
 
 export interface VideoItem {
@@ -328,6 +313,9 @@ export interface VideoItem {
   year: string;
   aspect: '16:9' | '9:16';
   thumbnail: string;
+  videoSrc?: string;
+  gallery?: string[];
+  metaLine?: string;
   description: string;
   role: string;
   filter?: string;
@@ -337,41 +325,48 @@ export const VIDEO_ITEMS: VideoItem[] = [
   {
     id: 'vid-1',
     number: '01',
-    title: 'Caldera — Dawn Atmospheric Reel',
-    category: 'CINEMATIC LANDSCAPE FILM',
-    duration: '02:48',
+    title: 'Mencari Tahu & Belajar Tentang Motion Graphic',
+    category: 'MOTION GRAPHIC',
+    duration: '00:26',
     year: '2026',
     aspect: '16:9',
     thumbnail: '/src/assets/images/project_cinema_frame_1798338945014.jpg',
-    description:
-      'Eksplorasi sinematografi lanskap dataran tinggi Indonesia saat kabut pagi perlahan terangkat di antara tebing vulkanik.',
-    role: 'Director · Cinematographer · Colorist',
+    videoSrc: '/assets/aistudio/PROJECT_1_7c4be7c6.mp4',
+    description: '',
+    role: 'Motion Graphic',
   },
   {
     id: 'vid-2',
     number: '02',
-    title: 'Concrete Rhythm — Vertical Cut',
-    category: 'EDITORIAL SHORT · REELS',
-    duration: '00:54',
+    title: 'Mengelola Akun Media Sosial',
+    category: 'SOCIAL MEDIA MANAGEMENT',
+    duration: '3 Platform',
     year: '2026',
-    aspect: '9:16',
-    thumbnail: '/src/assets/images/project_architecture_photo_1798338944876.jpg',
+    aspect: '16:9',
+    metaLine: 'TikTok · Instagram · YouTube · 2026',
+    thumbnail: '/assets/aistudio/Screenshot_2026-12-28_201403_f2b76f66.png',
+    gallery: [
+      '/assets/aistudio/Screenshot_2026-12-28_201403_f2b76f66.png',
+      '/assets/aistudio/Screenshot_2026-12-28_201430_3f1edb71.png',
+      '/assets/aistudio/Screenshot_2026-12-28_201515_8b78ce1f.png',
+    ],
     description:
-      'Rangkaian potongan visual vertikal berirama cepat yang menyoroti pergerakan bayangan pada arsitektur modern.',
-    role: 'Editor · Sound Design · Grade',
+      'Mengelola akun TikTok,Instagram sampai Youtube VOYA NEWS, mulai dari riset berita, pembuatan konsep konten, editing video, hingga publikasi. Berfokus pada penyajian informasi yang menarik, informatif, dan relevan untuk meningkatkan engagement serta jangkauan audiens.',
+    role: 'Social Media · Content · Video Editing',
   },
   {
     id: 'vid-3',
     number: '03',
-    title: 'Precision Craft — Optics Teaser',
-    category: 'COMMERCIAL PRODUCT VIDEO',
-    duration: '01:15',
-    year: '2025',
+    title: 'Result Video Editing',
+    category: 'VIDEO EDITING',
+    duration: '00:26',
+    year: '2026',
     aspect: '16:9',
     thumbnail: '/src/assets/images/project_product_still_1798338945259.jpg',
+    videoSrc: '/assets/aistudio/PROJECT_3_e3346975.mp4',
     description:
-      'Video promosi produk studio dengan fokus pada detail permukaan logam, putaran cincin fokus lensa, dan pencahayaan minimalis.',
-    role: 'DOP · Lighting · Motion Titles',
+      'Take video dan lalu memadukan visual yang menarik. Menggunakan capcut,canva dan after effect. pemotongan dinamis, penekanan visual pada langkah-langkah penting (light & motion), serta color grading ringan untuk menjaga tampilan tetap bersih dan profesional.',
+    role: 'CapCut · Canva · After Effects',
   },
 ];
 
